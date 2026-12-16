@@ -2,6 +2,44 @@ import SwiftUI
 import AVKit
 import Combine
 import UIKit
+import ImageIO
+
+/// Decode at display scale instead of retaining full-size artwork for every tile.
+private actor CinemaArtwork {
+    static let shared = CinemaArtwork()
+    private let cache = NSCache<NSURL, UIImage>()
+    private var pending: [URL: Task<UIImage?, Never>] = [:]
+
+    init() {
+        cache.totalCostLimit = 72 * 1024 * 1024
+        cache.countLimit = 130
+    }
+
+    func image(_ url: URL) async -> UIImage? {
+        if let hit = cache.object(forKey: url as NSURL) { return hit }
+        if let job = pending[url] { return await job.value }
+        let job = Task.detached(priority: .utility) { () -> UIImage? in
+            var request = URLRequest(url: url)
+            request.timeoutInterval = 20
+            guard let (data, response) = try? await URLSession.shared.data(for: request),
+                  let http = response as? HTTPURLResponse, http.statusCode == 200,
+                  let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+            let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                           kCGImageSourceCreateThumbnailWithTransform: true,
+                                           kCGImageSourceThumbnailMaxPixelSize: 800,
+                                           kCGImageSourceShouldCacheImmediately: true]
+            guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+            return UIImage(cgImage: cg)
+        }
+        pending[url] = job
+        let image = await job.value
+        pending[url] = nil
+        if let image, let cg = image.cgImage {
+            cache.setObject(image, forKey: url as NSURL, cost: cg.bytesPerRow * cg.height)
+        }
+        return image
+    }
+}
 
 extension Notification.Name {
     /// 详情页里刮削 / 手写元数据之后，通知海报墙重新拉一次
@@ -11,608 +49,6 @@ extension Notification.Name {
 struct PlayItem: Identifiable {
     let id: Int
     let title: String
-}
-
-/// 影音首页：顶部一张「精选」大图，下面按电影 / 剧集分区三列海报墙。
-struct VideosView: View {
-    @EnvironmentObject var app: AppState
-
-    @State private var cards: [VideoCard] = []
-    @State private var loading = false
-    @State private var error: String?
-    @State private var playing: PlayItem?
-    @State private var filter: WallFilter = .all
-    @State private var appeared = false
-    @State private var roots: [String] = []
-    @State private var showSettings = false
-    @StateObject private var scanWatcher = ScanWatcher()
-    @State private var history: [PlayHistory] = []
-    @State private var confirmClear = false
-    @State private var showUnscraped = false
-
-    private let columns = [GridItem(.flexible(), spacing: 12),
-                           GridItem(.flexible(), spacing: 12),
-                           GridItem(.flexible(), spacing: 12)]
-
-    /// 已刮削成功的影片（有简介）进主墙，没刮削成功的收在底部折叠区
-    private var scrapedCards: [VideoCard] { cards.filter { $0.isScraped } }
-    private var unscrapedCards: [VideoCard] { cards.filter { !$0.isScraped } }
-
-    private var movies: [VideoCard] { scrapedCards.filter { $0.type != "series" } }
-    private var series: [VideoCard] { scrapedCards.filter { $0.type == "series" } }
-
-    private var shown: [VideoCard] {
-        switch filter {
-        case .all: return scrapedCards
-        case .movie: return movies
-        case .series: return series
-        }
-    }
-
-    private var shownUnscraped: [VideoCard] {
-        switch filter {
-        case .all: return unscrapedCards
-        case .movie: return unscrapedCards.filter { $0.type != "series" }
-        case .series: return unscrapedCards.filter { $0.type == "series" }
-        }
-    }
-
-    /// 精选：评分最高的那部，同分取年份新的
-    private var featured: VideoCard? {
-        scrapedCards.max { a, b in
-            let ra = a.rating ?? 0, rb = b.rating ?? 0
-            if ra != rb { return ra < rb }
-            return (a.year ?? 0) < (b.year ?? 0)
-        }
-    }
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 0) {
-                    historyStrip
-                    filterBar
-                    scanBanner
-
-                    if let error, cards.isEmpty {
-                        EmptyHint(icon: "play.slash", text: error)
-                    } else if cards.isEmpty && loading {
-                        ProgressView("读取影音库…")
-                            .tint(Color.lmiBlue)
-                            .padding(.top, 60)
-                    } else if cards.isEmpty {
-                        VStack(spacing: 16) {
-                            EmptyHint(icon: "film",
-                                      text: roots.isEmpty ? "影音库还没有媒体目录" : "媒体目录里还没有扫到影片")
-                            PillButton(title: roots.isEmpty ? "添加媒体目录" : "去扫描媒体目录",
-                                       primary: true) { showSettings = true }
-                                .frame(maxWidth: 220)
-                        }
-                        .padding(.top, 30)
-                    } else {
-                        if filter == .all, let f = featured {
-                            hero(f)
-                                .padding(.horizontal, 14)
-                                .padding(.top, 2)
-                                .padding(.bottom, 22)
-                        }
-                        if filter == .all, !movies.isEmpty, !series.isEmpty {
-                            section("电影", icon: "film", movies)
-                            section("剧集", icon: "tv", series)
-                        } else {
-                            grid(shown)
-                        }
-                        if !shownUnscraped.isEmpty {
-                            unscrapedFold
-                        }
-                    }
-                }
-                .padding(.bottom, 24)
-            }
-            .background(Color.lmiBg.ignoresSafeArea())
-            .navigationTitle("影音")
-            .navigationBarTitleDisplayMode(.large)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button {
-                        showSettings = true
-                    } label: {
-                        Image(systemName: "gearshape")
-                    }
-                }
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button {
-                        Task { await load() }
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
-                    }
-                }
-            }
-            .refreshable { await load() }
-            .onReceive(NotificationCenter.default.publisher(for: .lmiVideosChanged)) { _ in
-                Task { await load(); await loadHistory() }
-            }
-            .task { if cards.isEmpty { await load() } }
-            .onAppear {
-                withAnimation(.easeOut(duration: 0.35)) { appeared = true }
-                // 服务端扫描结束时刷新海报墙（面板关掉后扫描还在后台跑）
-                scanWatcher.onFinished = { Task { await load() } }
-                // 从剧集详情页返回时，播放记录可能已经变了
-                Task { await loadHistory() }
-            }
-            .sheet(isPresented: $showSettings) {
-                VideoSettingsSheet()
-                    .environmentObject(app)
-            }
-            .onChange(of: showSettings) { open in
-                // 从设置面板回来：目录可能增删过、可能扫过，重新拉一次
-                if !open { Task { await load() } }
-            }
-            .fullScreenCover(item: $playing, onDismiss: { Task { await loadHistory() } }) { item in
-                PlayerView(id: item.id, title: item.title)
-                    .environmentObject(app)
-            }
-            .confirmationDialog("清空全部播放记录？", isPresented: $confirmClear, titleVisibility: .visible) {
-                Button("清空", role: .destructive) {
-                    Task {
-                        if (try? await app.api?.clearPlayHistory()) != nil { history = [] }
-                    }
-                }
-                Button("取消", role: .cancel) {}
-            }
-        }
-    }
-
-    // MARK: - 播放记录（顶部横滑）
-
-    @ViewBuilder
-    private var historyStrip: some View {
-        if !history.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 6) {
-                    Image(systemName: "clock.arrow.circlepath")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(Color.lmiBlue)
-                    Text("播放记录")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(Color.lmiText)
-                    Spacer()
-                    Button("清空") { confirmClear = true }
-                        .font(.system(size: 12))
-                        .foregroundColor(Color.lmiMuted)
-                }
-                .padding(.horizontal, 16)
-
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 12) {
-                        ForEach(history) { h in
-                            historyCard(h)
-                        }
-                    }
-                    .padding(.horizontal, 14)
-                }
-            }
-            .padding(.top, 4)
-            .padding(.bottom, 20)
-        }
-    }
-
-    private func historyCard(_ h: PlayHistory) -> some View {
-        Button {
-            playing = PlayItem(id: h.id, title: h.title ?? "")
-        } label: {
-            VStack(alignment: .leading, spacing: 7) {
-                PosterImage(url: app.api?.artURL(h.backdrop ?? h.poster),
-                            title: h.series ?? h.title ?? "", tint: PosterImage.paletteTint(for: h.id))
-                    .frame(width: 150, height: 84)
-                    .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-                    .overlay {
-                        Image(systemName: "play.circle.fill")
-                            .font(.system(size: 26))
-                            .foregroundColor(.white.opacity(0.92))
-                            .shadow(color: .black.opacity(0.35), radius: 4, y: 1)
-                    }
-                    .overlay(alignment: .bottom) {
-                        // 看过的进度条：看完是满格
-                        GeometryReader { geo in
-                            ZStack(alignment: .leading) {
-                                Capsule().fill(Color.white.opacity(0.32))
-                                Capsule().fill(h.finished == true ? Color.lmiOk : Color.lmiBlue)
-                                    .frame(width: geo.size.width * CGFloat(min(100, h.percent ?? 0)) / 100)
-                            }
-                        }
-                        .frame(height: 3)
-                        .padding(.horizontal, 8)
-                        .padding(.bottom, 7)
-                    }
-                    .overlay(alignment: .topLeading) {
-                        if h.kind == "episode" {
-                            Text(h.finished == true ? "已看完" : "剧集")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundColor(.white)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3)
-                                .background(Capsule().fill(Color.black.opacity(0.48)))
-                                .padding(7)
-                        } else if h.finished == true {
-                            Text("已看完")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundColor(.white)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3)
-                                .background(Capsule().fill(Color.lmiOk.opacity(0.9)))
-                                .padding(7)
-                        }
-                    }
-                    .shadow(color: Color.black.opacity(0.10), radius: 8, x: 0, y: 5)
-
-                Text(h.title ?? "")
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundColor(Color.lmiText)
-                    .lineLimit(1)
-                Text(historyMeta(h))
-                    .font(.system(size: 11))
-                    .foregroundColor(Color.lmiMuted)
-                    .lineLimit(1)
-            }
-            .frame(width: 150)
-        }
-        .buttonStyle(CardButtonStyle())
-        .contextMenu {
-            Button(role: .destructive) {
-                Task {
-                    if (try? await app.api?.removePlayHistory(id: h.id)) != nil {
-                        history.removeAll { $0.id == h.id }
-                    }
-                }
-            } label: {
-                Label("移除这条记录", systemImage: "trash")
-            }
-        }
-    }
-
-    /// 卡片下面那行：没看完显示「看到 mm:ss / 时长」，看完显示播放时间
-    private func historyMeta(_ h: PlayHistory) -> String {
-        if h.finished == true { return Fmt.date(h.updated) }
-        let pos = h.position ?? 0, dur = h.duration ?? 0
-        if dur > 0 {
-            return "看到 \(Self.clock(pos)) / \(Self.clock(dur))"
-        }
-        return pos > 0 ? "看到 \(Self.clock(pos))" : Fmt.date(h.updated)
-    }
-
-    private static func clock(_ sec: Double) -> String {
-        let s = max(0, Int(sec))
-        let h = s / 3600, m = (s % 3600) / 60, r = s % 60
-        return h > 0 ? String(format: "%d:%02d:%02d", h, m, r) : String(format: "%d:%02d", m, r)
-    }
-
-    // MARK: - 扫描进度条（服务端正在扫描时显示）
-
-    @ViewBuilder
-    private var scanBanner: some View {
-        if let s = scanWatcher.scan, s.running == true {
-            HStack(spacing: 10) {
-                ProgressView()
-                    .scaleEffect(0.85)
-                    .tint(Color.lmiBlue)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("正在扫描 \(s.done ?? 0) / \(s.total ?? 0)")
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundColor(Color.lmiText)
-                    Text(s.current?.isEmpty == false ? s.current! : "枚举目录…")
-                        .font(.system(size: 11))
-                        .foregroundColor(Color.lmiMuted)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 6)
-                Button("查看") { showSettings = true }
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(Color.lmiBlue)
-            }
-            .padding(12)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white))
-            .padding(.horizontal, 14)
-            .padding(.bottom, 12)
-        }
-    }
-
-    // MARK: - 未刮削（底部折叠）
-
-    private var unscrapedFold: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Divider().overlay(Color.lmiLine).padding(.horizontal, 16)
-            Button {
-                withAnimation(.easeOut(duration: 0.2)) { showUnscraped.toggle() }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "rectangle.stack")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(Color.lmiMuted)
-                    Text("未刮削")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(Color.lmiMuted)
-                    Text("\(shownUnscraped.count) 部")
-                        .font(.system(size: 12, design: .rounded))
-                        .foregroundColor(Color.lmiMuted)
-                    Spacer()
-                    Text(showUnscraped ? "收起" : "展开")
-                        .font(.system(size: 12.5))
-                        .foregroundColor(Color.lmiBlue)
-                    Image(systemName: showUnscraped ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(Color.lmiBlue)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 6)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            if showUnscraped {
-                grid(shownUnscraped)
-            }
-        }
-        .padding(.top, 4)
-        .padding(.bottom, 22)
-    }
-
-    // MARK: - 筛选
-
-    private var filterBar: some View {
-        HStack(spacing: 8) {
-            ForEach(WallFilter.allCases) { f in
-                let on = f == filter
-                Button {
-                    withAnimation(.easeOut(duration: 0.18)) { filter = f }
-                } label: {
-                    Text(f.label)
-                        .font(.system(size: 13, weight: on ? .semibold : .regular))
-                        .foregroundColor(on ? .white : Color.lmiMuted)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 7)
-                        .background(Capsule().fill(on ? Color.lmiBlue : Color.white))
-                        .overlay(
-                            Capsule().stroke(Color.lmiLine, lineWidth: on ? 0 : 0.5)
-                        )
-                }
-                .buttonStyle(.plain)
-            }
-            Spacer(minLength: 8)
-            if !cards.isEmpty {
-                Text("\(shown.count) 部")
-                    .font(.system(size: 12, design: .rounded))
-                    .foregroundColor(Color.lmiMuted)
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.top, 4)
-        .padding(.bottom, 14)
-    }
-
-    // MARK: - 精选大图
-
-    @ViewBuilder
-    private func hero(_ c: VideoCard) -> some View {
-        NavigationLink {
-            SeriesView(title: c.title ?? "", fallback: c)
-        } label: {
-            heroBody(c)
-        }
-        .buttonStyle(CardButtonStyle())
-    }
-
-    private func heroBody(_ c: VideoCard) -> some View {
-        ZStack(alignment: .bottomLeading) {
-            BackdropImage(backdrop: app.api?.artURL(c.backdrop),
-                          poster: app.api?.artURL(c.poster),
-                          tint: PosterImage.paletteTint(for: c.id))
-            LinearGradient(colors: [.black.opacity(0.05), .black.opacity(0.22), .black.opacity(0.80)],
-                           startPoint: .top, endPoint: .bottom)
-
-            HStack(alignment: .bottom, spacing: 12) {
-                VStack(alignment: .leading, spacing: 7) {
-                    HStack(spacing: 6) {
-                        Text(c.type == "series" ? "剧集" : "电影")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2.5)
-                            .background(Capsule().fill(Color.white.opacity(0.22)))
-                            .overlay(Capsule().stroke(Color.white.opacity(0.35), lineWidth: 0.5))
-                        if let y = c.year {
-                            Text("\(y)")
-                                .font(.system(size: 11, weight: .medium, design: .rounded))
-                                .foregroundColor(.white.opacity(0.8))
-                        }
-                        if c.type == "series", let n = c.count {
-                            Text("共 \(n) 集")
-                                .font(.system(size: 11))
-                                .foregroundColor(.white.opacity(0.8))
-                        }
-                    }
-                    Text(c.title ?? "")
-                        .font(.system(size: 22, weight: .bold))
-                        .foregroundColor(.white)
-                        .lineLimit(2)
-                        .shadow(color: .black.opacity(0.35), radius: 4, y: 1)
-                    HStack(spacing: 5) {
-                        if let r = c.rating, r > 0 {
-                            Image(systemName: "star.fill")
-                                .font(.system(size: 10))
-                                .foregroundColor(Color(red: 1.0, green: 0.78, blue: 0.25))
-                        }
-                        Text(heroMeta(c))
-                            .foregroundColor(.white.opacity(0.85))
-                    }
-                    .font(.system(size: 11.5))
-                    .lineLimit(1)
-                    .shadow(color: .black.opacity(0.3), radius: 3, y: 1)
-                }
-                Spacer(minLength: 8)
-
-                ZStack {
-                    Circle().fill(Color.white.opacity(0.18)).frame(width: 62, height: 62)
-                    Circle().fill(Color.white.opacity(0.95)).frame(width: 46, height: 46)
-                    Image(systemName: c.type == "series" ? "chevron.right" : "play.fill")
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundColor(Color.lmiBlue)
-                        .offset(x: c.type == "series" ? 1 : 1.5)
-                }
-            }
-            .padding(16)
-        }
-        .frame(height: 196)
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .stroke(Color.white.opacity(0.4), lineWidth: 0.8)
-        )
-        .shadow(color: PosterImage.paletteTint(for: c.id).opacity(0.25), radius: 16, x: 0, y: 8)
-    }
-
-    /// 精选图下面那一行：★ 评分 · 类型 · 时长（类型最多两个，太长会被截断得难看）
-    private func heroMeta(_ c: VideoCard) -> String {
-        var bits: [String] = []
-        if let r = c.rating, r > 0 { bits.append(String(format: "%.1f", r)) }
-        if let g = c.genres, !g.isEmpty {
-            let parts = g.split(whereSeparator: { ",/、| ".contains($0) }).filter { !$0.isEmpty }
-            if !parts.isEmpty { bits.append(parts.prefix(2).joined(separator: " / ")) }
-        }
-        if c.type != "series", let rt = c.runtime, rt > 0 {
-            bits.append("\(Int(rt / 60)) 分钟")
-        }
-        return bits.joined(separator: "  ·  ")
-    }
-
-    // MARK: - 海报墙
-
-    private func section(_ title: String, icon: String, _ list: [VideoCard]) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 6) {
-                Image(systemName: icon)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(Color.lmiBlue)
-                Text(title)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundColor(Color.lmiText)
-                Text("\(list.count)")
-                    .font(.system(size: 12, weight: .medium, design: .rounded))
-                    .foregroundColor(Color.lmiMuted)
-            }
-            .padding(.horizontal, 16)
-            grid(list)
-        }
-        .padding(.bottom, 22)
-    }
-
-    private func grid(_ list: [VideoCard]) -> some View {
-        LazyVGrid(columns: columns, spacing: 18) {
-            ForEach(list) { c in
-                NavigationLink {
-                    SeriesView(title: c.title ?? "", fallback: c)
-                } label: {
-                    cardView(c)
-                }
-                .buttonStyle(CardButtonStyle())
-            }
-        }
-        .padding(.horizontal, 14)
-    }
-
-    private func cardView(_ c: VideoCard) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            PosterImage(url: app.api?.artURL(c.poster), title: c.title ?? "", tint: PosterImage.paletteTint(for: c.id))
-                .aspectRatio(2.0 / 3.0, contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(alignment: .topLeading) {
-                    if let r = c.rating, r > 0 {
-                        HStack(spacing: 3) {
-                            Image(systemName: "star.fill")
-                                .font(.system(size: 8))
-                            Text(String(format: "%.1f", r))
-                                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                        }
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .background(Capsule().fill(Color.black.opacity(0.45)))
-                        .overlay(Capsule().stroke(Color.white.opacity(0.2), lineWidth: 0.5))
-                        .padding(7)
-                    }
-                }
-                .overlay(alignment: .topTrailing) {
-                    if c.type == "series", let n = c.count {
-                        Text("\(n) 集")
-                            .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
-                            .background(Capsule().fill(Color.black.opacity(0.45)))
-                            .overlay(Capsule().stroke(Color.white.opacity(0.2), lineWidth: 0.5))
-                            .padding(7)
-                    }
-                }
-                .shadow(color: Color.black.opacity(0.10), radius: 8, x: 0, y: 5)
-
-            Text(c.title ?? "")
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundColor(Color.lmiText)
-                .lineLimit(1)
-            Text(subtitle(c))
-                .font(.system(size: 11))
-                .foregroundColor(Color.lmiMuted)
-                .lineLimit(1)
-        }
-        .opacity(appeared ? 1 : 0)
-        .offset(y: appeared ? 0 : 10)
-    }
-
-    private func subtitle(_ c: VideoCard) -> String {
-        var bits: [String] = []
-        if let y = c.year { bits.append("\(y)") }
-        if c.type == "series" {
-            if let n = c.count { bits.append("\(n) 集") }
-        } else if let rt = c.runtime, rt > 0 {
-            bits.append("\(Int(rt / 60)) 分钟")
-        }
-        return bits.joined(separator: " · ")
-    }
-
-    // MARK: - 数据
-
-    private func load() async {
-        guard let api = app.api else { return }
-        loading = true
-        do {
-            let list = try await api.videos()
-            cards = list.cards ?? []
-            roots = list.roots ?? []
-            error = nil
-            scanWatcher.attach(api)
-        } catch {
-            self.error = error.localizedDescription
-        }
-        loading = false
-        await loadHistory()
-    }
-
-    /// 播放记录单独拉：老版本服务端没有这个接口，拉不到就不显示这一栏
-    private func loadHistory() async {
-        guard let api = app.api else { return }
-        if let h = try? await api.playHistory() { history = h }
-    }
-}
-
-private enum WallFilter: String, CaseIterable, Identifiable {
-    case all, movie, series
-    var id: String { rawValue }
-    var label: String {
-        switch self {
-        case .all: return "全部"
-        case .movie: return "电影"
-        case .series: return "剧集"
-        }
-    }
 }
 
 /// 海报：有图显示图；没图或加载失败时，用带片名首字的渐变底，墙面上不会出现一排灰块。
@@ -648,27 +84,20 @@ struct PosterImage: View {
                         .frame(width: geo.size.width, height: geo.size.height)
                         .clipped()
                 } else {
-                    VStack(spacing: 6) {
-                        Text(String(title.prefix(1)))
-                            .font(.system(size: 34, weight: .bold, design: .rounded))
-                            .foregroundColor(.white.opacity(0.95))
-                            .shadow(color: .black.opacity(0.15), radius: 3, y: 1)
-                        Image(systemName: "film")
-                            .font(.system(size: 13))
-                            .foregroundColor(.white.opacity(0.55))
-                    }
+                    VStack(spacing: 9) {
+                        Image(systemName: "film").font(.system(size: 16)).opacity(0.65)
+                        Text(title).font(.system(size: 15, weight: .bold, design: .rounded))
+                            .lineLimit(3).minimumScaleFactor(0.75).multilineTextAlignment(.center)
+                    }.foregroundColor(.white).padding(10).shadow(color: .black.opacity(0.25), radius: 4, y: 2)
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height)
         }
         .task(id: url?.absoluteString) {
             guard let url else { image = nil; return }
-            if let hit = ImageCache.shared.cached(url) {
-                image = hit
-                return
-            }
             image = nil
-            image = await ImageCache.shared.load(url)
+            let decoded = await CinemaArtwork.shared.image(url)
+            if !Task.isCancelled { image = decoded }
         }
     }
 }
@@ -701,14 +130,16 @@ struct BackdropImage: View {
             .frame(width: geo.size.width, height: geo.size.height)
             .clipped()
         }
-        .task(id: backdrop?.absoluteString) {
+        .task(id: [backdrop, poster]) {
             image = nil
             blurred = false
             if let backdrop, let img = await ImageCache.shared.load(backdrop) {
+                guard !Task.isCancelled else { return }
                 image = img
                 return
             }
-            if let poster, let img = await ImageCache.shared.load(poster) {
+            if !Task.isCancelled, let poster, let img = await ImageCache.shared.load(poster) {
+                guard !Task.isCancelled else { return }
                 image = img
                 blurred = true
             }

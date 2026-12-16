@@ -261,7 +261,10 @@ struct VideoCard: Decodable, Identifiable {
     var size: Int64?
     var vcodec: String?
     var acodec: String?
-    var scraped: Bool?     // 是否已刮削成功（有简介）
+    var scraped: Bool?
+    var added: Double?
+    var has_poster: Bool?
+    var has_backdrop: Bool?
 
     /// 兼容老服务端没有 scraped 字段：有任意元数据就算已刮削
     var isScraped: Bool {
