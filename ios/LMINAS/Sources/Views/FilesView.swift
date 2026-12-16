@@ -122,7 +122,13 @@ struct FilesView: View {
             .alert("重命名", isPresented: Binding(get: { renaming != nil },
                                                  set: { if !$0 { renaming = nil } })) {
                 TextField("新名称", text: $renameText)
-                Button("确定") { Task { await doRename() } }
+                Button("确定") {
+                    // 弹窗关闭时上面的 isPresented 绑定会把 renaming 置 nil，
+                    // 这里必须先同步把目标条目和新名字抓下来再起异步任务，否则 doRename 里拿到 nil 直接 return（表现为“保存没反应”）
+                    let target = renaming
+                    let newName = renameText
+                    Task { await doRename(target, name: newName) }
+                }
                 Button("取消", role: .cancel) { renaming = nil }
             } message: {
                 Text(renaming?.name ?? "")
@@ -134,7 +140,9 @@ struct FilesView: View {
             }
             .confirmationDialog(deleteTitle, isPresented: $confirmingDelete, titleVisibility: .visible) {
                 Button("移到回收站", role: .destructive) { Task { await doDelete() } }
-                Button("取消", role: .cancel) {}
+                Button("取消", role: .cancel) {
+                    if !selecting { selected = [] }
+                }
             } message: {
                 Text("删除后可以在 NAS 的回收站里还原")
             }
@@ -293,9 +301,7 @@ struct FilesView: View {
                 }
                 Button { startRename(e) } label: { Label("重命名", systemImage: "pencil") }
                 Button { copyToClip(e, mode: "copy") } label: { Label("复制", systemImage: "doc.on.doc") }
-                if e.isDir {
-                    Button { copyToClip(e, mode: "move") } label: { Label("剪切", systemImage: "scissors") }
-                }
+                Button { copyToClip(e, mode: "move") } label: { Label("剪切", systemImage: "scissors") }
                 Button { startSelect(e) } label: { Label("选择", systemImage: "checkmark.circle") }
                 Button { info = e } label: { Label("属性", systemImage: "info.circle") }
                 Divider()
@@ -654,8 +660,8 @@ struct FilesView: View {
                 return
             }
             j = await poll(j)
-            if j.finished == true {
-                withAnimation { clip = nil }     // 移动成功才清掉剪贴板；取消的还留着
+            if j.finished == true && j.canceled != true && (j.error ?? "").isEmpty {
+                withAnimation { clip = nil }     // 真正成功才清剪贴板；取消/出错的还留着
             }
             if j.canceled == true { say("已取消") }
             else if let e = j.error, !e.isEmpty { say("失败：" + e, ms: 3200) }
@@ -769,6 +775,7 @@ struct FilesView: View {
         let totalCount = plan.count
         var doneBytes: Int64 = 0
         var doneCount = 0
+        var failedCount = 0
 
         for (idx, item) in plan.enumerated() {
             if Task.isCancelled { break }
@@ -790,6 +797,7 @@ struct FilesView: View {
                 doneCount += 1
             } catch {
                 if Task.isCancelled { break }
+                failedCount += 1
                 continue
             }
         }
@@ -798,6 +806,8 @@ struct FilesView: View {
         transfer = nil
         if cancelled {
             say("已取消，成功 \(doneCount)/\(totalCount) 个文件", ms: 2600)
+        } else if failedCount > 0 {
+            say("上传完成 \(doneCount)/\(totalCount)，失败 \(failedCount) 个", ms: 3000)
         } else {
             say("上传完成 \(doneCount)/\(totalCount) 个文件", ms: 2400)
         }
@@ -835,15 +845,16 @@ struct FilesView: View {
         }
     }
 
-    private func doRename() async {
-        guard let api = app.api, let e = renaming else { return }
-        let name = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func doRename(_ entry: FileEntry?, name raw: String) async {
+        guard let api = app.api, let e = entry else { return }
+        let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         renaming = nil
         guard !name.isEmpty, name != e.name else { return }
         do {
             let r = try await api.fileRename(path: full(e), name: name)
             if r.ok == false { say(r.error ?? "改名失败", ms: 3000); return }
             say("已重命名")
+            if selecting { endSelect() }
             await load()
         } catch {
             say(error.localizedDescription, ms: 3000)
