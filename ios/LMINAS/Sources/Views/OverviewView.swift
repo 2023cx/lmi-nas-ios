@@ -5,6 +5,93 @@ private enum OverviewSheet: String, Identifiable {
     var id: String { rawValue }
 }
 
+private struct OverviewLoadingView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var animating = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 20) {
+                HStack(alignment: .center, spacing: 14) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 17, style: .continuous)
+                            .fill(LinearGradient(colors: [Color.lmiBlue, Color.lmiBlueSoft],
+                                                 startPoint: .topLeading, endPoint: .bottomTrailing))
+                            .frame(width: 60, height: 60)
+                        Image(systemName: "server.rack")
+                            .font(.system(size: 24, weight: .medium))
+                            .foregroundColor(.white)
+                    }
+                    VStack(alignment: .leading, spacing: 7) {
+                        Text("正在连接 NAS")
+                            .font(.system(size: 19, weight: .semibold))
+                            .foregroundColor(Color.lmiText)
+                        Text("正在获取设备状态")
+                            .font(.system(size: 13))
+                            .foregroundColor(Color.lmiMuted)
+                    }
+                    Spacer(minLength: 0)
+                }
+                HStack(spacing: 6) {
+                    ForEach(0..<3) { index in
+                        Circle()
+                            .fill(Color.lmiBlue.opacity(reduceMotion ? 0.5 : (animating ? 1 : 0.22)))
+                            .frame(width: 6, height: 6)
+                            .scaleEffect(reduceMotion ? 1 : (animating ? 1 : 0.75))
+                            .animation(reduceMotion ? nil : .easeInOut(duration: 0.7)
+                                .repeatForever(autoreverses: true).delay(Double(index) * 0.16), value: animating)
+                    }
+                    Text("请稍候")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(Color.lmiMuted)
+                        .padding(.leading, 3)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .cardBackground(padding: 20)
+
+            VStack(alignment: .leading, spacing: 16) {
+                skeleton(width: 74, height: 11)
+                ForEach(0..<2) { _ in
+                    VStack(alignment: .leading, spacing: 9) {
+                        HStack {
+                            skeleton(width: 46, height: 10)
+                            Spacer()
+                            skeleton(width: 94, height: 10)
+                        }
+                        skeleton(width: nil, height: 7)
+                    }
+                }
+                HStack(spacing: 10) {
+                    ForEach(0..<4) { _ in
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .fill(Color.lmiField)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 53)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .cardBackground(padding: 20)
+            .opacity(reduceMotion ? 1 : (animating ? 0.65 : 1))
+            .animation(reduceMotion ? nil : .easeInOut(duration: 1.2).repeatForever(autoreverses: true), value: animating)
+        }
+        .padding(.top, 8)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("正在连接 NAS，获取设备状态")
+        .onAppear { animating = scenePhase == .active && !reduceMotion }
+        .onChange(of: scenePhase) { phase in animating = phase == .active && !reduceMotion }
+        .onChange(of: reduceMotion) { reduced in animating = !reduced && scenePhase == .active }
+    }
+
+    private func skeleton(width: CGFloat?, height: CGFloat) -> some View {
+        RoundedRectangle(cornerRadius: height / 2, style: .continuous)
+            .fill(Color.lmiField)
+            .frame(width: width, height: height)
+    }
+}
+
 struct OverviewView: View {
     @EnvironmentObject var app: AppState
     @Binding var tab: Int
@@ -41,10 +128,11 @@ struct OverviewView: View {
                         entryCard
                         serviceCard(s)
                         infoCard(s)
-                    } else if loading {
-                        ProgressView("读取状态…").padding(.top, 60)
+                    } else if error == nil {
+                        OverviewLoadingView()
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .topLeading)
                 .padding(.horizontal, 16)
                 .padding(.bottom, 24)
             }

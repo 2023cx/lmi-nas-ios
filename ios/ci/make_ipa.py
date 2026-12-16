@@ -179,7 +179,7 @@ def push_via_api(work: Path, owner: str, repo: str, branch: str, token: str) -> 
                  {"message": "build iOS client (auto)", "tree": new_tree["sha"],
                   "parents": [parent]})
     api("PATCH", "/repos/%s/%s/git/refs/heads/%s" % (owner, repo, branch), token,
-        {"sha": commit["sha"], "force": True})
+        {"sha": commit["sha"], "force": False})
     log("    API 推送完成：上传 %d 个变化的文件，commit %s" % (uploaded, commit["sha"][:10]))
     return commit["sha"]
 
@@ -273,31 +273,8 @@ def main() -> None:
     log("    %d 个文件，%.1f KB（不含备份目录）" % (count, size / 1024))
 
     step("4/7 提交并推送")
-    run_git(["init", "-q", "-b", args.branch], work)
-    run_git(["config", "user.name", owner], work)
-    run_git(["config", "user.email", "%s@users.noreply.github.com" % owner], work)
-    run_git(["add", "-A"], work)
-    run_git(["commit", "-q", "-m", "build iOS client (auto)"], work)
-    sha = run_git(["rev-parse", "HEAD"], work).strip()
-    log("    commit %s" % sha[:10])
-
-    remote = "https://x-access-token:%s@github.com/%s/%s.git" % (
-        urllib.parse.quote(token, safe=""), owner, repo)
-    # 推送失败绝不能静默跳过：否则后面派发的构建跑的是远端旧代码，
-    # 脚本还会对着旧 commit 报「编译成功」，拿回来的是旧包（2026-12-15 踩过）。
-    pushed = False
-    for attempt in range(1, 4):
-        pr = run_git_rc(["push", "--force", remote, "%s:%s" % (args.branch, args.branch)], work)
-        push = ((pr.stdout or "") + (pr.stderr or "")).replace(token, "***")
-        if pr.returncode == 0 and "rejected" not in push and "error" not in push.lower():
-            pushed = True
-            break
-        warn("推送失败（第 %d/3 次）：%s" % (attempt, " ".join(push.split())[-240:]))
-    if pushed:
-        log("    已推送 → %s/%s" % (owner, repo))
-    else:
-        log("    git 通道不通，改用 GitHub API 推送")
-        sha = push_via_api(work, owner, repo, args.branch, token)
+    # Preserve the remote branch history and avoid destructive force pushes.
+    sha = push_via_api(work, owner, repo, args.branch, token)
 
     step("5/7 等待 macOS 编译（最长 %d 分钟）" % args.timeout)
     deadline = time.time() + args.timeout * 60
