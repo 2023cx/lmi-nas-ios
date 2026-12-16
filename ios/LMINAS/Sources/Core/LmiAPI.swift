@@ -305,16 +305,74 @@ struct LmiAPI {
     }
 
     func photos(offset: Int, limit: Int = 120, album: Int? = nil,
-                fav: Bool = false, q: String = "") async throws -> PhotoList {
-        var query = ["offset": "\(offset)", "limit": "\(limit)"]
+                fav: Bool = false, q: String = "", recentlyAdded: Bool = false) async throws -> PhotoList {
+        var query = ["offset": "\(offset)", "limit": "\(limit)", "sort": recentlyAdded ? "added" : "taken"]
         if let album { query["album"] = "\(album)" }
         if fav { query["fav"] = "1" }
         if !q.isEmpty { query["q"] = q }
         return try await get(PhotoList.self, .album, "/api/photos", query)
     }
 
-    func setFav(_ id: Int, _ on: Bool) async throws -> SimpleOK {
-        try await post(SimpleOK.self, .album, "/api/fav", ["id": id, "on": on])
+    func photoDetail(_ id: Int) async throws -> PhotoDetail {
+        try await get(PhotoDetail.self, .album, "/api/photo/\(id)")
+    }
+
+    func originalPhoto(_ photo: Photo) async throws -> Data {
+        guard let u = url(.album, "/o/\(photo.id)", ["orig": "1"]) else { throw LmiError("原图地址无效") }
+        let data = try await send(URLRequest(url: u), timeout: 120)
+        guard !data.isEmpty, photo.size == nil || Int64(data.count) == photo.size else {
+            throw LmiError("原图大小与相册索引不一致，请刷新后重试")
+        }
+        return data
+    }
+
+    func uploadPhoto(_ data: Data, name: String, digest: String) async throws -> AlbumWriteResult {
+        guard let u = url(.album, "/api/upload") else { throw LmiError("上传地址无效") }
+        var request = URLRequest(url: u)
+        request.httpMethod = "POST"
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        request.setValue(esc(name), forHTTPHeaderField: "X-Filename")
+        request.setValue(esc("手机上传"), forHTTPHeaderField: "X-Dir")
+        request.setValue(digest, forHTTPHeaderField: "X-Sha1")
+        request.httpBody = data
+        let response = try await send(request, timeout: 180)
+        let result = try JSONDecoder().decode(AlbumWriteResult.self, from: response)
+        guard result.ok, result.id != nil else { throw LmiError(result.error ?? "照片未能入库") }
+        return result
+    }
+
+    private func albumWrite(_ path: String, _ body: [String: Any]) async throws -> AlbumWriteResult {
+        let result = try await post(AlbumWriteResult.self, .album, path, body, timeout: 60)
+        guard result.ok else { throw LmiError(result.error ?? "相册操作失败") }
+        return result
+    }
+
+    func createAlbum(_ name: String) async throws -> Int {
+        let result = try await albumWrite("/api/albums", ["name": name])
+        guard let id = result.id else { throw LmiError("未返回新相册编号") }
+        return id
+    }
+
+    func renameAlbum(_ id: Int, name: String) async throws {
+        _ = try await albumWrite("/api/albums/rename", ["id": id, "name": name])
+    }
+
+    func deleteAlbum(_ id: Int) async throws {
+        _ = try await albumWrite("/api/albums/delete", ["id": id])
+    }
+
+    func assignPhotos(_ ids: [Int], album: Int, remove: Bool = false) async throws {
+        guard !ids.isEmpty else { return }
+        let result = try await albumWrite("/api/albums/assign", ["album": album, "photos": ids,
+                                                              "op": remove ? "remove" : "add"])
+        // The server counts processed additions only, not removals or newly inserted rows.
+        if !remove, let processed = result.count, processed < ids.count {
+            throw LmiError("部分照片未能加入相册，请刷新后重试")
+        }
+    }
+
+    func setFav(_ id: Int, _ on: Bool) async throws {
+        _ = try await albumWrite("/api/fav", ["id": id, "on": on])
     }
 
     func thumbURL(_ id: Int, size: Int = 320) -> URL? {

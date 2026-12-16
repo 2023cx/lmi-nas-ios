@@ -178,9 +178,23 @@ struct FileListing: Decodable {
 
 // MARK: - 相册
 
+struct PhotoDetail: Decodable {
+    let photo: Photo
+    let albums: [PhotoAlbum]
+}
+
+struct AlbumWriteResult: Decodable {
+    let ok: Bool
+    let id: Int?
+    let count: Int?
+    let dup: Bool?
+    let error: String?
+}
+
 struct Photo: Decodable, Identifiable {
     var id: Int
     var name: String?
+    var rel: String?
     var taken: Double?
     var w: Int?
     var h: Int?
