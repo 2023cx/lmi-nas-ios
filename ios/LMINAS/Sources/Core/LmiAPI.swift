@@ -1,0 +1,655 @@
+import Foundation
+
+struct LmiError: LocalizedError {
+    let message: String
+    init(_ m: String) { message = m }
+    var errorDescription: String? { message }
+}
+
+enum LmiPort {
+    case web, album, video, pan, parse, link
+}
+
+/// 五个服务的统一客户端。
+/// 鉴权方式：服务端所有接口都认 `?t=base64(user:pass)`（见各服务 check_auth / _authed），
+/// 所以不需要维护 cookie，也不用给图片、视频单独加 header。
+struct LmiAPI {
+    let server: ServerConfig
+
+    init(_ server: ServerConfig) { self.server = server }
+
+    // MARK: - URL 拼装
+
+    /// Base64 里的 + / = 必须转义，否则服务端 parse_qs 会把 + 当空格
+    private func esc(_ s: String) -> String {
+        s.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? s
+    }
+
+    private func portNumber(_ port: LmiPort) -> Int {
+        switch port {
+        case .web: return server.port
+        case .album: return server.albumPort
+        case .video: return server.videoPort
+        case .pan: return server.panPort
+        case .parse: return server.parsePort
+        case .link: return server.linkPort
+        }
+    }
+
+    /// link=true：地址要交给图片加载器等直接请求、加不了认证头，鉴权只能放在 ?t= 里
+    ///（需要服务端跳转时保留查询参数的版本）
+    private func url(_ port: LmiPort, _ rawPath: String,
+                     _ query: [String: String] = [:], auth: Bool = true, link: Bool = false) -> URL? {
+        let parts = rawPath.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
+        let path = String(parts[0])
+        var items: [String] = []
+        if parts.count == 2, !parts[1].isEmpty { items.append(String(parts[1])) }
+        for (k, v) in query { items.append("\(k)=\(esc(v))") }
+        // 控制台（80 端口）的接口请求不能带 ?t=：老版本服务端见到 t 会 302 跳到不带查询串的地址，
+        // /api/files?path=… 的 path 就丢了（表现为点不进文件夹）。这类请求改用 Authorization 头。
+        if auth && (link || port != .web) { items.append("t=\(esc(server.token))") }
+        let qs = items.isEmpty ? "" : "?" + items.joined(separator: "&")
+        return URL(string: "http://\(server.host):\(portNumber(port))\(path)\(qs)")
+    }
+
+    /// 控制台接口的鉴权：t 本身就是 Base64(user:pass)，可直接当 Basic 凭据
+    private func authorize(_ req: inout URLRequest, _ port: LmiPort, auth: Bool) {
+        guard auth, port == .web else { return }
+        req.setValue("Basic \(server.token)", forHTTPHeaderField: "Authorization")
+    }
+
+    // MARK: - 传输
+
+    private func send(_ req: URLRequest, timeout: TimeInterval = 20) async throws -> Data {
+        var req = req
+        req.timeoutInterval = timeout
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            guard let http = resp as? HTTPURLResponse else { throw LmiError("服务器没有响应") }
+            if http.statusCode == 401 { throw LmiError("账号或密码不对，请重新登录") }
+            guard (200..<300).contains(http.statusCode) else {
+                if let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                   let msg = obj["error"] as? String {
+                    throw LmiError(msg)
+                }
+                throw LmiError("服务器返回 \(http.statusCode)")
+            }
+            return data
+        } catch let e as LmiError {
+            throw e
+        } catch {
+            throw LmiError("连不上 \(server.host)：\(error.localizedDescription)")
+        }
+    }
+
+    private func get<T: Decodable>(_ type: T.Type, _ port: LmiPort, _ path: String,
+                                   _ query: [String: String] = [:], auth: Bool = true) async throws -> T {
+        guard let u = url(port, path, query, auth: auth) else { throw LmiError("地址不正确") }
+        var req = URLRequest(url: u)
+        authorize(&req, port, auth: auth)
+        let data = try await send(req)
+        do {
+            return try JSONDecoder().decode(T.self, from: data)
+        } catch {
+            throw LmiError("数据解析失败：\(error.localizedDescription)")
+        }
+    }
+
+    private func post<T: Decodable>(_ type: T.Type, _ port: LmiPort, _ path: String,
+                                    _ body: [String: Any], auth: Bool = true,
+                                    timeout: TimeInterval = 20) async throws -> T {
+        guard let u = url(port, path, auth: auth) else { throw LmiError("地址不正确") }
+        var req = URLRequest(url: u)
+        req.httpMethod = "POST"
+        authorize(&req, port, auth: auth)
+        req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let data = try await send(req, timeout: timeout)
+        do {
+            return try JSONDecoder().decode(T.self, from: data)
+        } catch {
+            throw LmiError("数据解析失败：\(error.localizedDescription)")
+        }
+    }
+
+    // MARK: - 链接下载（lmilk :8086）
+
+    /// 人机验证过完，把通行证 Cookie 交给服务端存住（之后解析 / 下载都带着）
+    func saveClearance(host: String, ua: String, cookies: [[String: String]]) async throws -> SimpleOK {
+        try await post(SimpleOK.self, .link, "/api/clearance",
+                       ["host": host, "ua": ua, "cookies": cookies])
+    }
+
+    // MARK: - 控制台（lmiweb）
+
+    func status() async throws -> ServerStatus {
+        try await get(ServerStatus.self, .web, "/api/status")
+    }
+
+    /// 免鉴权，用来验证账号密码 + 判断是否还是默认密码
+    func defaultCred() async throws -> DefaultCred {
+        try await get(DefaultCred.self, .web, "/api/default_cred", auth: false)
+    }
+
+    func login() async throws -> SimpleOK {
+        try await post(SimpleOK.self, .web, "/api/login",
+                       ["user": server.user, "pass": server.password], auth: false)
+    }
+
+    func account() async throws -> AccountInfo {
+        try await get(AccountInfo.self, .web, "/api/account")
+    }
+
+    func changeAccount(user: String, pass: String) async throws -> SimpleOK {
+        try await post(SimpleOK.self, .web, "/api/account", ["user": user, "pass": pass])
+    }
+
+    func fileList(_ path: String) async throws -> FileListing {
+        try await get(FileListing.self, .web, "/api/files", ["path": path])
+    }
+
+    /// 文件直链（图片预览、下载都用它）
+    func fileURL(_ path: String, inline: Bool = true) -> URL? {
+        url(.web, "/api/download", ["path": path, "inline": inline ? "1" : "0"], link: true)
+    }
+
+    /// 内置播放器 / 查看器直链：/api/stream 支持 Range 且按扩展名给 Content-Type
+    func streamURL(_ path: String) -> URL? {
+        url(.web, "/api/stream", ["path": path], link: true)
+    }
+
+    // MARK: - 文件操作
+
+    func fileMkdir(dir: String, name: String) async throws -> SimpleOK {
+        try await post(SimpleOK.self, .web, "/api/mkdir", ["path": dir, "name": name])
+    }
+
+    func fileRename(path: String, name: String) async throws -> SimpleOK {
+        try await post(SimpleOK.self, .web, "/api/rename", ["path": path, "name": name])
+    }
+
+    func fileDelete(paths: [String]) async throws -> SimpleOK {
+        try await post(SimpleOK.self, .web, "/api/delete", ["paths": paths])
+    }
+
+    /// 复制 / 移动：服务端建后台任务，返回任务信息，之后轮询 fileOp
+    func filePaste(src: [String], dst: String, mode: String,
+                   conflict: String = "rename") async throws -> FopStart {
+        try await post(FopStart.self, .web, "/api/paste",
+                       ["src": src, "dst": dst, "mode": mode, "conflict": conflict])
+    }
+
+    func fileOp(_ id: String) async throws -> FopStatus {
+        try await get(FopStatus.self, .web, "/api/op", ["id": id])
+    }
+
+    func fileOpCancel(_ id: String) async throws -> SimpleOK {
+        try await post(SimpleOK.self, .web, "/api/op/cancel", ["id": id])
+    }
+
+    // MARK: - 文件传输（上传 / 下载）
+
+    /// 单个分片上传：与安卓端同一套 /api/upload?path=&offset=&total=（先 PUT，服务端不支持再换 POST）
+    /// 返回 code：0 成功 / -409 服务端 .part 残留要从 0 重来 / -404 通道不支持换 POST
+    private func fileUploadChunk(path: String, data: Data, offset: Int64, total: Int64,
+                                 method: String) async throws -> (size: Int64, code: Int) {
+        guard let u = url(.web, "/api/upload",
+                          ["path": path, "offset": "\(offset)", "total": "\(total)"],
+                          auth: false) else { throw LmiError("地址不正确") }
+        var req = URLRequest(url: u)
+        req.httpMethod = method
+        authorize(&req, .web, auth: true)
+        req.timeoutInterval = 120
+        req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        req.httpBody = data
+        let (respData, resp) = try await URLSession.shared.data(for: req)
+        guard let http = resp as? HTTPURLResponse else { throw LmiError("服务器没有响应") }
+        if http.statusCode == 409 { return (0, -409) }
+        if http.statusCode == 404 || http.statusCode == 405 || http.statusCode == 501 { return (0, -404) }
+        guard (200..<300).contains(http.statusCode) else {
+            if let obj = (try? JSONSerialization.jsonObject(with: respData)) as? [String: Any],
+               let msg = obj["error"] as? String { throw LmiError(msg) }
+            throw LmiError("服务器返回 \(http.statusCode)")
+        }
+        var size = offset + Int64(data.count)
+        if let obj = (try? JSONSerialization.jsonObject(with: respData)) as? [String: Any],
+           let s = obj["size"] as? NSNumber { size = s.int64Value }
+        return (size, 0)
+    }
+
+    /// 分片上传整个文件（4MB 一片，失败重试，支持 Task 取消）
+    func fileUpload(localURL: URL, remotePath: String,
+                    onProgress: @escaping (Int64, Int64) -> Void) async throws {
+        let fm = FileManager.default
+        let attrs = try? fm.attributesOfItem(atPath: localURL.path)
+        let total = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+        if total == 0 {
+            _ = try await fileUploadChunk(path: remotePath, data: Data(), offset: 0, total: 0, method: "PUT")
+            onProgress(0, 0)
+            return
+        }
+        let fh = try FileHandle(forReadingFrom: localURL)
+        defer { try? fh.close() }
+        let chunk: Int64 = 4 * 1024 * 1024
+        var off: Int64 = 0
+        var method = "PUT"
+        var fails = 0
+        while off < total {
+            if Task.isCancelled { throw LmiError("已取消") }
+            try fh.seek(toOffset: UInt64(off))
+            let n = Int(min(chunk, total - off))
+            let data = (try fh.read(upToCount: n)) ?? Data()
+            if data.isEmpty { break }
+            let r: (size: Int64, code: Int)
+            do {
+                r = try await fileUploadChunk(path: remotePath, data: data, offset: off, total: total, method: method)
+            } catch {
+                if Task.isCancelled { throw LmiError("已取消") }
+                fails += 1
+                if fails > 3 { throw error }
+                try await Task.sleep(nanoseconds: UInt64(fails) * 400_000_000)
+                continue
+            }
+            if r.code == -409 { off = 0; fails = 0; continue }
+            if r.code == -404 && method == "PUT" { method = "POST"; continue }
+            if r.size > off { off = r.size } else { off = min(off + Int64(data.count), total) }
+            fails = 0
+            onProgress(off, total)
+        }
+    }
+
+    /// 流式下载到本机临时文件，边下边回报进度；支持 Task 取消
+    func fileDownload(path: String, to dst: URL,
+                      onProgress: @escaping (Int64, Int64) -> Void) async throws {
+        guard let u = url(.web, "/api/download", ["path": path, "inline": "0"], auth: false) else {
+            throw LmiError("地址不正确")
+        }
+        var req = URLRequest(url: u)
+        req.timeoutInterval = 600
+        authorize(&req, .web, auth: true)
+        let (bytes, resp) = try await URLSession.shared.bytes(for: req)
+        guard let http = resp as? HTTPURLResponse else { throw LmiError("服务器没有响应") }
+        if http.statusCode == 401 { throw LmiError("账号或密码不对，请重新登录") }
+        guard (200..<300).contains(http.statusCode) else { throw LmiError("服务器返回 \(http.statusCode)") }
+        let total = max(Int64(0), http.expectedContentLength)
+        let fm = FileManager.default
+        try? fm.removeItem(at: dst)
+        fm.createFile(atPath: dst.path, contents: nil)
+        let fh = try FileHandle(forWritingTo: dst)
+        defer { try? fh.close() }
+        var got: Int64 = 0
+        var buf = Data()
+        buf.reserveCapacity(1 << 16)
+        for try await b in bytes {
+            if Task.isCancelled { throw LmiError("已取消") }
+            buf.append(b)
+            if buf.count >= (1 << 16) {
+                fh.write(buf)
+                got += Int64(buf.count)
+                buf.removeAll(keepingCapacity: true)
+                onProgress(got, total)
+            }
+        }
+        if !buf.isEmpty {
+            fh.write(buf)
+            got += Int64(buf.count)
+        }
+        onProgress(got, total)
+    }
+
+    // MARK: - 相册（lmailbum）
+
+    func photoBootstrap() async throws -> PhotoBootstrap {
+        try await get(PhotoBootstrap.self, .album, "/api/bootstrap")
+    }
+
+    func photos(offset: Int, limit: Int = 120, album: Int? = nil,
+                fav: Bool = false, q: String = "") async throws -> PhotoList {
+        var query = ["offset": "\(offset)", "limit": "\(limit)"]
+        if let album { query["album"] = "\(album)" }
+        if fav { query["fav"] = "1" }
+        if !q.isEmpty { query["q"] = q }
+        return try await get(PhotoList.self, .album, "/api/photos", query)
+    }
+
+    func setFav(_ id: Int, _ on: Bool) async throws -> SimpleOK {
+        try await post(SimpleOK.self, .album, "/api/fav", ["id": id, "on": on])
+    }
+
+    func thumbURL(_ id: Int, size: Int = 320) -> URL? {
+        url(.album, "/t/\(id)", ["s": "\(size)"])
+    }
+
+    func fullPhotoURL(_ id: Int) -> URL? {
+        url(.album, "/o/\(id)")
+    }
+
+    // MARK: - 影音（lmivideo）
+
+    func videos() async throws -> VideoList {
+        try await get(VideoList.self, .video, "/api/list")
+    }
+
+    // MARK: - 播放记录（lmi-video :8083）
+
+    func playHistory() async throws -> [PlayHistory] {
+        (try await get(HistoryList.self, .video, "/api/history")).items ?? []
+    }
+
+    func savePlay(id: Int, position: Double, duration: Double) async throws {
+        _ = try await post(SimpleOK.self, .video, "/api/history",
+                           ["id": id, "position": position, "duration": duration])
+    }
+
+    func removePlayHistory(id: Int) async throws {
+        _ = try await post(SimpleOK.self, .video, "/api/history/remove", ["id": id])
+    }
+
+    func clearPlayHistory() async throws {
+        _ = try await post(SimpleOK.self, .video, "/api/history/clear", [:])
+    }
+
+    func series(_ title: String) async throws -> SeriesDetail {
+        try await get(SeriesDetail.self, .video, "/api/series", ["title": title])
+    }
+
+    /// 单部影片（电影）的详情，字段和剧集详情的 item 一致
+    func videoItem(id: Int) async throws -> SeriesDetail.Item {
+        let d = try await get(SeriesDetail.self, .video, "/api/item/\(id)")
+        guard let item = d.item else { throw LmiError("没有这部影片的信息") }
+        return item
+    }
+
+    /// poster 字段本身就是 "/api/art/25/p?v=1797..."
+    func artURL(_ path: String?) -> URL? {
+        guard let p = path, !p.isEmpty else { return nil }
+        return url(.video, p)
+    }
+
+    func mediaURL(_ id: Int) -> URL? {
+        url(.video, "/media/\(id)")
+    }
+
+    /// 原文件下载地址（/dl/<id>，带 ?t= 鉴权，可以直接交给浏览器）
+    func downloadURL(_ id: Int) -> URL? {
+        url(.video, "/dl/\(id)")
+    }
+
+    /// 单条刮削；sid 是豆瓣链接或 subject id（自动刮削失败后再手动指定）
+    /// provider 指定这次用哪个源（douban / tmdb / metatube），不传则用服务端默认配置
+    func videoScrape(id: Int, sid: String? = nil,
+                     provider: String? = nil) async throws -> VideoScrapeResp {
+        var body: [String: Any] = [:]
+        if let sid, !sid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            body["sid"] = sid.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if let provider, !provider.isEmpty {
+            body["provider"] = provider
+        }
+        return try await post(VideoScrapeResp.self, .video, "/api/scrape/\(id)", body, timeout: 90)
+    }
+
+    /// 手写元数据写回 .nfo
+    func videoNFO(id: Int, title: String, year: String,
+                  overview: String, genres: String) async throws -> VideoNFOResp {
+        try await post(VideoNFOResp.self, .video, "/api/nfo/\(id)", [
+            "title": title, "year": year, "overview": overview, "genres": genres,
+        ])
+    }
+
+    /// 问服务端这条片子该怎么播：直连、换壳还是重编码
+    func playInfo(_ id: Int, mode: String? = nil) async throws -> PlayInfo {
+        var q: [String: String] = [:]
+        if let mode, !mode.isEmpty { q["mode"] = mode }
+        return try await get(PlayInfo.self, .video, "/api/play/\(id)", q)
+    }
+
+    /// 服务端返回的路径（/media/3 或 /play/3?m=remux）补上鉴权参数
+    func playURL(_ raw: String?) -> URL? {
+        guard let p = raw, !p.isEmpty else { return nil }
+        return url(.video, p)
+    }
+
+    // MARK: - 影音库配置（lmivideo，与网页端「设置」面板同一组接口）
+
+    func videoRoots() async throws -> VideoRoots {
+        try await get(VideoRoots.self, .video, "/api/roots")
+    }
+
+    func videoRootAdd(_ path: String) async throws -> VideoRoots {
+        try await post(VideoRoots.self, .video, "/api/roots", ["action": "add", "path": path])
+    }
+
+    func videoRootRemove(_ path: String) async throws -> VideoRoots {
+        try await post(VideoRoots.self, .video, "/api/roots", ["action": "remove", "path": path])
+    }
+
+    @discardableResult
+    func videoScanStart(full: Bool) async throws -> ScanStatus {
+        try await post(ScanStatus.self, .video, "/api/scan", ["full": full])
+    }
+
+    func videoScanStatus() async throws -> ScanStatus {
+        try await get(ScanStatus.self, .video, "/api/scan")
+    }
+
+    /// mode: missing（只刮缺信息的）/ all（全部重刮）
+    @discardableResult
+    func scrapeStart(mode: String) async throws -> ScrapeStatus {
+        try await post(ScrapeStatus.self, .video, "/api/scrape-all", ["mode": mode])
+    }
+
+    func scrapeStatus() async throws -> ScrapeStatus {
+        try await get(ScrapeStatus.self, .video, "/api/scrape-all")
+    }
+
+    @discardableResult
+    func scrapeStop() async throws -> ScrapeStatus {
+        try await post(ScrapeStatus.self, .video, "/api/scrape-stop", [:])
+    }
+
+    func scrapeConfig() async throws -> ScrapeConfResp {
+        try await get(ScrapeConfResp.self, .video, "/api/scrape-config")
+    }
+
+    @discardableResult
+    func scrapeConfigSet(provider: String, cookie: String, tmdbKey: String,
+                         metatubeUrl: String, proxy: String,
+                         interval: String) async throws -> ScrapeConfResp {
+        try await post(ScrapeConfResp.self, .video, "/api/scrape-config", [
+            "provider": provider, "cookie": cookie, "tmdb_key": tmdbKey,
+            "metatube_url": metatubeUrl, "proxy": proxy, "interval": interval,
+        ])
+    }
+
+    /// 连通性测试服务端最多等 20 秒，客户端超时要放宽
+    func scrapeTest() async throws -> ScrapeTestResp {
+        try await post(ScrapeTestResp.self, .video, "/api/scrape-test", [:], timeout: 40)
+    }
+
+    // MARK: - 网盘（lmipan）
+
+    func panStatus() async throws -> PanStatus {
+        try await get(PanStatus.self, .pan, "/api/status")
+    }
+
+    func panList(_ dir: String) async throws -> PanListing {
+        try await get(PanListing.self, .pan, "/api/list", ["dir": dir])
+    }
+
+    func panSearch(_ key: String) async throws -> PanListing {
+        try await get(PanListing.self, .pan, "/api/search", ["key": key])
+    }
+
+    func panTasks() async throws -> PanTasks {
+        try await get(PanTasks.self, .pan, "/api/tasks")
+    }
+
+    func panStart(_ files: [PanFile]) async throws -> PanStarted {
+        let items: [[String: Any]] = files.map { f in
+            [
+                "fs_id": f.fs_id ?? 0,
+                "name": f.name ?? "",
+                "path": f.path ?? "",
+                "is_dir": f.is_dir ?? false,
+                "size": f.size ?? 0,
+            ]
+        }
+        return try await post(PanStarted.self, .pan, "/api/download", ["items": items])
+    }
+
+    // MARK: - 网盘配置（lmipan，与网页端「凭证 → 扫码 → 浏览」三步同一组接口）
+
+    func panSaveConfig(id: String, secret: String) async throws -> PanConfigSaved {
+        try await post(PanConfigSaved.self, .pan, "/api/config",
+                       ["client_id": id, "client_secret": secret])
+    }
+
+    /// 同时清除凭证、登录状态和未完成的下载任务
+    func panDeleteConfig() async throws -> PanMsg {
+        try await post(PanMsg.self, .pan, "/api/config/delete", [:])
+    }
+
+    /// 向百度申请设备码，拿回来给用户扫码
+    func panAuthStart() async throws -> PanAuthStart {
+        try await post(PanAuthStart.self, .pan, "/api/auth/start", [:])
+    }
+
+    func panAuthPoll() async throws -> PanAuthPoll {
+        try await get(PanAuthPoll.self, .pan, "/api/auth/poll")
+    }
+
+    func panLogout() async throws -> PanMsg {
+        try await post(PanMsg.self, .pan, "/api/auth/logout", [:])
+    }
+
+    // MARK: - Docker（udocker 兼容引擎，走 lmiweb 80 端口）
+
+    func dockerStatus() async throws -> DockerStatus {
+        try await get(DockerStatus.self, .web, "/api/docker/status")
+    }
+
+    func dockerImages() async throws -> [String] {
+        try await get(DockerImagesResp.self, .web, "/api/docker/images").images ?? []
+    }
+
+    func dockerContainers() async throws -> [DockerContainerInfo] {
+        try await get(DockerContainersResp.self, .web, "/api/docker/containers").containers ?? []
+    }
+
+    func dockerPull(_ image: String) async throws -> String {
+        let r: DockerJobResp = try await post(DockerJobResp.self, .web, "/api/docker/pull",
+                                              ["image": image])
+        return r.job?.id ?? ""
+    }
+
+    func dockerTask(_ id: String) async throws -> DockerJob? {
+        try await get(DockerJobResp.self, .web, "/api/docker/task", ["id": id]).job
+    }
+
+    /// 创建并运行容器：服务端要创建 rootfs 拷贝，耗时可能较长，超时给足
+    func dockerRun(name: String, image: String, ports: String, volumes: String,
+                   env: String, workdir: String, cmd: String) async throws {
+        let _: DockerOkResp = try await post(DockerOkResp.self, .web, "/api/docker/run", [
+            "name": name, "image": image, "ports": ports, "volumes": volumes,
+            "env": env, "workdir": workdir, "cmd": cmd,
+        ], timeout: 300)
+    }
+
+    func dockerAction(_ action: String, name: String) async throws {
+        let _: DockerOkResp = try await post(DockerOkResp.self, .web,
+                                             "/api/docker/" + action, ["name": name])
+    }
+
+    func dockerRmi(_ image: String) async throws {
+        let _: DockerOkResp = try await post(DockerOkResp.self, .web,
+                                             "/api/docker/rmi", ["image": image])
+    }
+
+    func dockerLogs(_ name: String, lines: Int = 300) async throws -> String {
+        try await get(DockerLogsResp.self, .web, "/api/docker/logs",
+                      ["name": name, "lines": String(lines)]).log ?? ""
+    }
+
+    func dockerRegistry() async throws -> DockerRegistryResp {
+        try await get(DockerRegistryResp.self, .web, "/api/docker/registry")
+    }
+
+    func dockerSetRegistry(_ registry: String) async throws -> String {
+        let r: DockerRegistryResp = try await post(DockerRegistryResp.self, .web,
+                                                   "/api/docker/registry", ["registry": registry])
+        return r.registry ?? registry
+    }
+
+    // MARK: - 代理 / Clash（mihomo）
+
+    func clashStatus() async throws -> ClashStatus {
+        try await get(ClashStatus.self, .web, "/api/clash/status")
+    }
+
+    func clashImport(url: String) async throws -> ClashResult? {
+        let r: ClashImportResp = try await post(ClashImportResp.self, .web,
+                                                "/api/clash/import", ["url": url], timeout: 60)
+        return r.result
+    }
+
+    func clashImport(yaml: String) async throws -> ClashResult? {
+        let r: ClashImportResp = try await post(ClashImportResp.self, .web,
+                                                "/api/clash/import", ["yaml": yaml], timeout: 60)
+        return r.result
+    }
+
+    func clashAction(_ action: String) async throws {
+        let _: ClashMsgResp = try await post(ClashMsgResp.self, .web,
+                                             "/api/clash/" + action, [:], timeout: 40)
+    }
+
+    func clashMode(_ mode: String) async throws {
+        let _: ClashMsgResp = try await post(ClashMsgResp.self, .web,
+                                             "/api/clash/mode", ["mode": mode])
+    }
+
+    func clashSelect(group: String, name: String) async throws {
+        let _: ClashMsgResp = try await post(ClashMsgResp.self, .web,
+                                             "/api/clash/select", ["group": group, "name": name])
+    }
+
+    func clashApply() async throws -> [String] {
+        let r: ClashApplyResp = try await post(ClashApplyResp.self, .web,
+                                               "/api/clash/apply", [:], timeout: 60)
+        return r.messages ?? []
+    }
+
+    func clashLogs(lines: Int = 200) async throws -> String {
+        try await get(ClashLogsResp.self, .web, "/api/clash/logs",
+                      ["lines": String(lines)]).log ?? ""
+    }
+
+    func clashUpdate() async throws -> ClashResult? {
+        let r: ClashImportResp = try await post(ClashImportResp.self, .web,
+                                                "/api/clash/update", [:], timeout: 60)
+        return r.result
+    }
+
+    func clashClear() async throws {
+        let _: ClashMsgResp = try await post(ClashMsgResp.self, .web, "/api/clash/clear", [:])
+    }
+
+    func clashSetLan(_ on: Bool) async throws {
+        let _: ClashMsgResp = try await post(ClashMsgResp.self, .web,
+                                             "/api/clash/lan", ["on": on])
+    }
+
+    func clashDelay(group: String) async throws -> [String: Int] {
+        let r: ClashDelayResp = try await post(ClashDelayResp.self, .web,
+                                               "/api/clash/delay", ["group": group], timeout: 40)
+        return r.delays ?? [:]
+    }
+
+    func clashUnapply() async throws -> [String] {
+        let r: ClashApplyResp = try await post(ClashApplyResp.self, .web,
+                                               "/api/clash/unapply", [:], timeout: 60)
+        return r.messages ?? []
+    }
+}

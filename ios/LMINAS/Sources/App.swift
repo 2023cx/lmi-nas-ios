@@ -1,0 +1,104 @@
+import SwiftUI
+import BackgroundTasks
+
+@main
+struct LMINASApp: App {
+    @StateObject private var app = AppState()
+
+    init() {
+        // 系统空闲时唤醒做增量备份（免费签名也能注册，调不调度由系统决定）
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: "com.lmi.nas.ios.backup",
+                                        using: nil) { task in
+            guard let t = task as? BGProcessingTask else {
+                task.setTaskCompleted(success: false)
+                return
+            }
+            Task { @MainActor in LmiBackup.shared.handleBackground(t) }
+        }
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            RootView()
+                .environmentObject(app)
+                .preferredColorScheme(.light)
+        }
+    }
+}
+
+final class AppState: ObservableObject {
+    @Published var server: ServerConfig? = Store.server
+
+    var api: LmiAPI? {
+        guard let s = server else { return nil }
+        return LmiAPI(s)
+    }
+
+    func save(_ cfg: ServerConfig) {
+        server = cfg
+        Store.server = cfg
+    }
+
+    func forget() {
+        server = nil
+        Store.server = nil
+    }
+}
+
+struct RootView: View {
+    @EnvironmentObject var app: AppState
+
+    var body: some View {
+        Group {
+            if app.server == nil {
+                ConnectView()
+            } else {
+                MainTabView()
+            }
+        }
+        .animation(.easeInOut(duration: 0.22), value: app.server == nil)
+    }
+}
+
+struct MainTabView: View {
+    @EnvironmentObject var app: AppState
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var tab = 0
+
+    var body: some View {
+        TabView(selection: $tab) {
+            OverviewView(tab: $tab)
+                .tabItem { Label("概览", systemImage: "square.grid.2x2") }
+                .tag(0)
+
+            FilesView()
+                .tabItem { Label("文件", systemImage: "folder") }
+                .tag(1)
+
+            PhotosView()
+                .tabItem { Label("相册", systemImage: "photo.on.rectangle") }
+                .tag(2)
+
+            VideosView()
+                .tabItem { Label("影音", systemImage: "play.rectangle") }
+                .tag(3)
+
+            PanView()
+                .tabItem { Label("网盘", systemImage: "cloud") }
+                .tag(4)
+        }
+        .tint(Color.lmiBlue)
+        .task {
+            guard LmiBackup.shared.enabled else { return }
+            LmiBackup.shared.scheduleBackground()
+            if let s = app.server {
+                await LmiBackup.shared.run(server: s)
+            }
+        }
+        // 备份只在 App 前台时才能真正跑：切回前台就接着补，否则用户以为一直不动
+        .onChange(of: scenePhase) { ph in
+            guard ph == .active, LmiBackup.shared.enabled, let s = app.server else { return }
+            Task { await LmiBackup.shared.run(server: s) }
+        }
+    }
+}

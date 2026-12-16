@@ -1,0 +1,87 @@
+name: iOS IPA
+
+on:
+  push:
+    paths:
+      - "ios/**"
+      - ".github/workflows/ios-ipa.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build unsigned IPA
+    runs-on: macos-15
+    timeout-minutes: 40
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          xcodebuild -showsdks | grep -i iphone || true
+
+      - name: Install XcodeGen
+        run: |
+          set -e
+          curl -fsSL -o /tmp/xcodegen.zip \
+            https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip
+          unzip -q /tmp/xcodegen.zip -d /tmp/xg
+          sudo mkdir -p /usr/local/bin
+          sudo cp -R /tmp/xg/xcodegen/bin/* /usr/local/bin/
+          sudo cp -R /tmp/xg/xcodegen/share /usr/local/ 2>/dev/null || true
+          sudo chmod +x /usr/local/bin/xcodegen
+          xcodegen --version
+
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Archive (no code signing)
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project LMINAS.xcodeproj \
+            -scheme LMINAS \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/LMINAS.xcarchive \
+            archive \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            DEVELOPMENT_TEAM="" \
+            | tail -60
+
+      - name: Package IPA
+        working-directory: ios
+        run: |
+          set -e
+          APP_DIR="build/LMINAS.xcarchive/Products/Applications"
+          APP=$(find "$APP_DIR" -maxdepth 1 -name "*.app" | head -1)
+          if [ -z "$APP" ]; then
+            echo "没找到 .app，归档目录："
+            ls -R build/LMINAS.xcarchive/Products || true
+            exit 1
+          fi
+          echo "app = $APP"
+          rm -rf build/Payload build/LMINAS-unsigned.ipa
+          mkdir -p build/Payload
+          cp -R "$APP" build/Payload/
+          codesign --force --deep --sign - "build/Payload/$(basename "$APP")" || \
+            echo "adhoc 签名失败，继续打包（签名工具会重签）"
+          cd build
+          zip -qry LMINAS-unsigned.ipa Payload
+          unzip -l LMINAS-unsigned.ipa | head -12
+          ls -lh LMINAS-unsigned.ipa
+          echo "SHA256: $(shasum -a 256 LMINAS-unsigned.ipa | awk '{print $1}')"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LMINAS-unsigned-ipa
+          path: ios/build/LMINAS-unsigned.ipa
+          retention-days: 30

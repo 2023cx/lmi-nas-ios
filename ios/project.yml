@@ -1,0 +1,53 @@
+name: LMINAS
+options:
+  bundleIdPrefix: com.lmi
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+  groupSortPosition: top
+  generateEmptyDirectories: false
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+    SWIFT_STRICT_CONCURRENCY: minimal
+
+packages:
+  VLCKit:
+    url: https://github.com/videolan/vlckit
+    branch: master
+
+targets:
+  LMINAS:
+    type: application
+    platform: iOS
+    sources:
+      - path: LMINAS
+    dependencies:
+      - package: VLCKit
+        product: VLCKit
+    settings:
+      base:
+        INFOPLIST_FILE: Config/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Config/LMINAS.entitlements
+        PRODUCT_BUNDLE_IDENTIFIER: com.lmi.nas.ios
+        PRODUCT_NAME: LMINAS
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        SUPPORTS_MACCATALYST: NO
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: ""
+schemes:
+  LMINAS:
+    build:
+      targets:
+        LMINAS: all
+    run:
+      config: Debug
+    archive:
+      config: Release
