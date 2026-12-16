@@ -5,97 +5,22 @@ private enum OverviewSheet: String, Identifiable {
     var id: String { rawValue }
 }
 
-private struct OverviewLoadingView: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.scenePhase) private var scenePhase
-    @State private var animating = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 20) {
-                HStack(alignment: .center, spacing: 14) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 17, style: .continuous)
-                            .fill(LinearGradient(colors: [Color.lmiBlue, Color.lmiBlueSoft],
-                                                 startPoint: .topLeading, endPoint: .bottomTrailing))
-                            .frame(width: 60, height: 60)
-                        Image(systemName: "server.rack")
-                            .font(.system(size: 24, weight: .medium))
-                            .foregroundColor(.white)
-                    }
-                    VStack(alignment: .leading, spacing: 7) {
-                        Text("正在连接 NAS")
-                            .font(.system(size: 19, weight: .semibold))
-                            .foregroundColor(Color.lmiText)
-                        Text("正在获取设备状态")
-                            .font(.system(size: 13))
-                            .foregroundColor(Color.lmiMuted)
-                    }
-                    Spacer(minLength: 0)
-                }
-                HStack(spacing: 6) {
-                    ForEach(0..<3) { index in
-                        Circle()
-                            .fill(Color.lmiBlue.opacity(reduceMotion ? 0.5 : (animating ? 1 : 0.22)))
-                            .frame(width: 6, height: 6)
-                            .scaleEffect(reduceMotion ? 1 : (animating ? 1 : 0.75))
-                            .animation(reduceMotion ? nil : .easeInOut(duration: 0.7)
-                                .repeatForever(autoreverses: true).delay(Double(index) * 0.16), value: animating)
-                    }
-                    Text("请稍候")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundColor(Color.lmiMuted)
-                        .padding(.leading, 3)
-                }
-            }
+private extension View {
+    func overviewPanel(horizontal: CGFloat = 18, vertical: CGFloat = 15) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        return self
+            .padding(.horizontal, horizontal)
+            .padding(.vertical, vertical)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .cardBackground(padding: 20)
-
-            VStack(alignment: .leading, spacing: 16) {
-                skeleton(width: 74, height: 11)
-                ForEach(0..<2) { _ in
-                    VStack(alignment: .leading, spacing: 9) {
-                        HStack {
-                            skeleton(width: 46, height: 10)
-                            Spacer()
-                            skeleton(width: 94, height: 10)
-                        }
-                        skeleton(width: nil, height: 7)
-                    }
-                }
-                HStack(spacing: 10) {
-                    ForEach(0..<4) { _ in
-                        RoundedRectangle(cornerRadius: 11, style: .continuous)
-                            .fill(Color.lmiField)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 53)
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .cardBackground(padding: 20)
-            .opacity(reduceMotion ? 1 : (animating ? 0.65 : 1))
-            .animation(reduceMotion ? nil : .easeInOut(duration: 1.2).repeatForever(autoreverses: true), value: animating)
-        }
-        .padding(.top, 8)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("正在连接 NAS，获取设备状态")
-        .onAppear { animating = scenePhase == .active && !reduceMotion }
-        .onChange(of: scenePhase) { phase in animating = phase == .active && !reduceMotion }
-        .onChange(of: reduceMotion) { reduced in animating = !reduced && scenePhase == .active }
-    }
-
-    private func skeleton(width: CGFloat?, height: CGFloat) -> some View {
-        RoundedRectangle(cornerRadius: height / 2, style: .continuous)
-            .fill(Color.lmiField)
-            .frame(width: width, height: height)
+            .background(shape.fill(Color.lmiCard)
+                .shadow(color: Color.lmiText.opacity(0.045), radius: 10, y: 4))
+            .overlay(shape.stroke(Color.lmiLine.opacity(0.75), lineWidth: 0.6))
     }
 }
 
 struct OverviewView: View {
     @EnvironmentObject var app: AppState
     @Binding var tab: Int
-
     @State private var status: ServerStatus?
     @State private var loading = false
     @State private var error: String?
@@ -104,26 +29,19 @@ struct OverviewView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 14) {
+                VStack(spacing: 12) {
+                    header
                     if let error {
-                        HStack(spacing: 8) {
-                            Image(systemName: "wifi.exclamationmark")
-                                .foregroundColor(Color.lmiBad)
-                            Text(error)
-                                .font(.system(size: 12.5))
-                                .foregroundColor(Color.lmiBad)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Spacer(minLength: 0)
-                        }
-                        .padding(12)
-                        .background(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill(Color.lmiBad.opacity(0.08))
-                        )
+                        Label(error, systemImage: "wifi.exclamationmark")
+                            .font(.footnote)
+                            .foregroundColor(.lmiBad)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(12)
+                            .background(Color.lmiBad.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
                     }
-
                     if let s = status {
-                        hostCard(s)
+                        OverviewHost(status: s, fallback: app.server?.host ?? "NAS", stale: error != nil)
                         resourceCard(s)
                         entryCard
                         serviceCard(s)
@@ -132,233 +50,343 @@ struct OverviewView: View {
                         OverviewLoadingView()
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .topLeading)
+                .frame(maxWidth: 620)
                 .padding(.horizontal, 16)
-                .padding(.bottom, 24)
+                .padding(.bottom, 12)
+                .frame(maxWidth: .infinity)
             }
-            .background(Color.lmiBg.ignoresSafeArea())
+            .background(LinearGradient(colors: [.lmiBg, Color(red: 0.92, green: 0.945, blue: 0.985), .lmiBg],
+                                       startPoint: .top, endPoint: .center).ignoresSafeArea())
             .navigationTitle("概览")
-            .navigationBarTitleDisplayMode(.large)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    NavigationLink {
-                        SettingsView()
-                    } label: {
-                        Image(systemName: "gearshape")
-                    }
-                }
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button {
-                        Task { await load() }
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
-                    }
-                }
-            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar(.hidden, for: .navigationBar)
+            .toolbarBackground(Color.white, for: .tabBar)
+            .toolbarBackground(.visible, for: .tabBar)
             .refreshable { await load() }
             .task { await load() }
-            .sheet(item: $sheet) { s in
-                switch s {
-                case .docker:
-                    DockerView().environmentObject(app)
-                case .clash:
-                    ClashView().environmentObject(app)
+            .sheet(item: $sheet) { destination in
+                switch destination {
+                case .docker: DockerView().environmentObject(app)
+                case .clash: ClashView().environmentObject(app)
                 }
             }
         }
     }
 
-    // MARK: - 卡片
-
-    private func hostCard(_ s: ServerStatus) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
-                ZStack {
-                    Circle().fill(Color.lmiOk.opacity(0.12)).frame(width: 44, height: 44)
-                    Image(systemName: "server.rack")
-                        .font(.system(size: 18))
-                        .foregroundColor(Color.lmiOk)
-                }
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(s.host ?? app.server?.host ?? "NAS")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundColor(Color.lmiText)
-                    Text("在线 · 已运行 \(Fmt.uptime(s.uptime))")
-                        .font(.system(size: 12))
-                        .foregroundColor(Color.lmiMuted)
-                }
-                Spacer()
+    private var header: some View {
+        HStack(spacing: 6) {
+            Text("概览")
+                .font(.system(size: 29, weight: .bold))
+                .accessibilityAddTraits(.isHeader)
+                .padding(.leading, 4)
+            Spacer()
+            NavigationLink {
+                SettingsView().toolbar(.visible, for: .navigationBar)
+            } label: {
+                headerIcon("gearshape")
             }
-            Divider().overlay(Color.lmiLine)
-            HStack {
-                Text(s.wifi?.ssid?.isEmpty == false ? "Wi-Fi \(s.wifi?.ssid ?? "")" : "有线 / 未知网络")
-                    .font(.system(size: 12))
-                    .foregroundColor(Color.lmiMuted)
-                Spacer()
-                Text(s.time ?? "")
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundColor(Color.lmiMuted)
+            .accessibilityLabel("设置")
+            Button { Task { await load() } } label: {
+                headerIcon("arrow.clockwise")
+                    .overlay { if loading { ProgressView().tint(.lmiBlue) } }
             }
+            .disabled(loading)
+            .accessibilityLabel(loading ? "正在刷新" : "刷新")
         }
-        .cardBackground()
+        .foregroundColor(.lmiText)
+        .buttonStyle(CardButtonStyle())
+    }
+
+    private func headerIcon(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 20, weight: .medium))
+            .opacity(symbol == "arrow.clockwise" && loading ? 0 : 1)
+            .frame(width: 38, height: 38)
+            .background(Color.white.opacity(0.9), in: Circle())
+            .overlay(Circle().stroke(Color.lmiLine, lineWidth: 0.7))
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
     }
 
     private func resourceCard(_ s: ServerStatus) -> some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 13) {
             if let mem = s.mem {
-                let used = Double(mem.used ?? 0), total = Double(max(mem.total ?? 1, 1))
-                barRow("内存", value: used / total,
-                       detail: "\(Fmt.bytes(mem.used)) / \(Fmt.bytes(mem.total))",
-                       tint: used / total > 0.85 ? Color.lmiWarn : Color.lmiBlue)
+                let ratio = Double(mem.used ?? 0) / Double(max(mem.total ?? 1, 1))
+                usage("内存", icon: "cpu", used: mem.used, total: mem.total, ratio: ratio,
+                      tint: ratio > 0.85 ? .lmiWarn : .lmiBlue)
             }
             if let disk = s.disk?.home {
-                let pct = (disk.pct ?? 0) / 100
-                barRow("数据盘", value: pct,
-                       detail: "\(Fmt.bytes(disk.used)) / \(Fmt.bytes(disk.total))",
-                       tint: pct > 0.9 ? Color.lmiBad : (pct > 0.75 ? Color.lmiWarn : Color.lmiBlue))
+                let ratio = (disk.pct ?? 0) / 100
+                usage("数据盘", icon: "externaldrive", used: disk.used, total: disk.total, ratio: ratio,
+                      tint: ratio > 0.9 ? .lmiBad : (ratio > 0.75 ? .lmiWarn : .teal))
             }
-            HStack(spacing: 10) {
-                miniStat("负载", String(format: "%.2f", s.load?.first ?? 0))
-                miniStat("温度", s.temp.map { String(format: "%.0f°C", $0) } ?? "—")
-                miniStat("电量", (s.battery?.cap).map { "\($0)%" } ?? "—")
-                miniStat("充电", s.battery?.power_w.map { String(format: "%.1fW", $0) } ?? "—")
+            if s.mem != nil || s.disk?.home != nil { Divider() }
+            HStack(spacing: 0) {
+                stat("负载", String(format: "%.2f", s.load?.first ?? 0), "waveform.path.ecg", .lmiBlue)
+                Divider().frame(height: 36)
+                stat("温度", s.temp.map { String(format: "%.0f°C", $0) } ?? "—", "thermometer", .orange)
+                Divider().frame(height: 36)
+                stat("电量", s.battery?.cap.map { "\($0)%" } ?? "—", "battery.100", .mint)
+                Divider().frame(height: 36)
+                stat("充电", s.battery?.power_w.map { String(format: "%.1fW", $0) } ?? "—", "bolt", .indigo)
             }
+            .padding(.horizontal, -7)
         }
-        .cardBackground()
+        .overviewPanel()
+    }
+
+    private func usage(_ title: String, icon: String, used: Int64?, total: Int64?, ratio: Double, tint: Color) -> some View {
+        VStack(spacing: 7) {
+            HStack(spacing: 7) {
+                Image(systemName: icon).foregroundColor(tint).frame(width: 18)
+                Text(title).fontWeight(.semibold)
+                Spacer(minLength: 2)
+                HStack(spacing: 4) {
+                    Text(Fmt.bytes(used)).fontWeight(.semibold)
+                    Text("/ " + Fmt.bytes(total)).foregroundColor(.lmiMuted)
+                }
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            }
+            .font(.system(size: 14))
+            .foregroundColor(.lmiText)
+            GeometryReader { proxy in
+                Capsule().fill(Color.lmiLine.opacity(0.7))
+                    .overlay(alignment: .leading) {
+                        Capsule().fill(LinearGradient(colors: [tint, tint.opacity(0.72)], startPoint: .leading, endPoint: .trailing))
+                            .frame(width: proxy.size.width * CGFloat(min(1, max(0, ratio))))
+                    }
+            }
+            .frame(height: 6.5)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(title))
+        .accessibilityValue(Text("已用 \(Fmt.bytes(used))，共 \(Fmt.bytes(total))"))
+    }
+
+    private func stat(_ title: String, _ value: String, _ icon: String, _ tint: Color) -> some View {
+        VStack(spacing: 6) {
+            Text(value)
+                .font(.system(size: 19, weight: .semibold, design: .rounded))
+                .foregroundColor(.lmiText)
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.65)
+            HStack(spacing: 4) {
+                Image(systemName: icon).foregroundColor(tint)
+                Text(title).foregroundColor(.lmiMuted)
+            }
+            .font(.system(size: 11.5))
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(title))
+        .accessibilityValue(Text(value))
     }
 
     private var entryCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("快捷入口")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundColor(Color.lmiMuted)
-            HStack(spacing: 6) {
-                entry("文件", "folder.fill", 1)
-                entry("相册", "photo.stack.fill", 2)
-                entry("影音", "play.rectangle.fill", 3)
-                entry("网盘", "cloud.fill", 4)
-                entry("Docker", "shippingbox.fill", 5)
-                entry("Mihomo", "checkmark.shield.fill", 6)
+        VStack(alignment: .leading, spacing: 10) {
+            heading("快捷入口").padding(.leading, 5)
+            HStack(spacing: 0) {
+                entry("文件", "OverviewFiles") { tab = 1 }
+                entry("相册", "OverviewPhotos") { tab = 2 }
+                entry("影音", "OverviewVideos") { tab = 3 }
+                entry("网盘", "OverviewCloud") { tab = 4 }
+                entry("Docker", "OverviewDocker") { sheet = .docker }
+                entry("Mihomo", "OverviewMihomo") { sheet = .clash }
             }
         }
-        .cardBackground()
+        .overviewPanel(horizontal: 13)
     }
 
-    private func entry(_ title: String, _ icon: String, _ target: Int) -> some View {
-        Button {
-            if target == 5 { sheet = .docker }
-            else if target == 6 { sheet = .clash }
-            else { tab = target }
-        } label: {
-            VStack(spacing: 8) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(Color.lmiBlue.opacity(0.10))
-                        .frame(height: 46)
-                    Image(systemName: icon)
-                        .font(.system(size: 19))
-                        .foregroundColor(Color.lmiBlue)
-                }
-                Text(title)
-                    .font(.system(size: 12))
-                    .foregroundColor(Color.lmiText)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
+    private func entry(_ title: String, _ asset: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 9) {
+                Image(decorative: asset).resizable().scaledToFit().frame(maxWidth: 44, maxHeight: 44)
+                Text(title).font(.system(size: 12.3, weight: .medium))
+                    .foregroundColor(.lmiText).lineLimit(1).minimumScaleFactor(0.75)
             }
+            .frame(maxWidth: .infinity, minHeight: 68)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .frame(maxWidth: .infinity)
+        .buttonStyle(CardButtonStyle())
     }
 
-    private struct Svc: Identifiable {
-        let id: String
-        let label: String
+    private func heading(_ title: String) -> some View {
+        Text(title).font(.system(size: 16, weight: .bold))
+            .foregroundColor(.lmiText).accessibilityAddTraits(.isHeader)
     }
 
     private func serviceCard(_ s: ServerStatus) -> some View {
-        let svcs = [
-            Svc(id: "smbd", label: "SMB 共享"),
-            Svc(id: "nmbd", label: "网络邻居"),
-            Svc(id: "gui", label: "桌面 GUI"),
-            Svc(id: "console", label: "控制台"),
-            Svc(id: "timesync", label: "时间同步"),
-        ]
-        return VStack(alignment: .leading, spacing: 10) {
-            Text("服务")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundColor(Color.lmiMuted)
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                ForEach(svcs) { item in
-                    let on = s.services?[item.id] ?? false
+        let services = [("smbd", "SMB 共享"), ("nmbd", "网络邻居"), ("gui", "桌面 GUI"),
+                        ("console", "控制台"), ("timesync", "时间同步")]
+        return VStack(alignment: .leading, spacing: 9) {
+            heading("服务")
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14, alignment: .leading), count: 2), spacing: 8) {
+                ForEach(services, id: \.0) { item in
+                    let on = s.services?[item.0] ?? false
+                    let color = on ? Color(red: 0.09, green: 0.71, blue: 0.49) : Color.gray.opacity(0.45)
                     HStack(spacing: 7) {
-                        Circle()
-                            .fill(on ? Color.lmiOk : Color.lmiLine)
-                            .frame(width: 7, height: 7)
-                        Text(item.label)
-                            .font(.system(size: 12))
-                            .foregroundColor(on ? Color.lmiText : Color.lmiMuted)
-                        Spacer(minLength: 0)
+                        Circle().fill(color).frame(width: 7, height: 7)
+                            .frame(width: 12, height: 12).background(color.opacity(0.12), in: Circle())
+                        Text(item.1).font(.system(size: 13.2)).foregroundColor(on ? .lmiText : .lmiMuted)
                     }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityValue(on ? "运行中" : "未运行")
                 }
             }
         }
-        .cardBackground()
+        .overviewPanel(vertical: 13)
     }
 
     private func infoCard(_ s: ServerStatus) -> some View {
-        VStack(spacing: 0) {
-            KVCell(k: "内核", v: s.kernel ?? "—")
-            Divider().overlay(Color.lmiLine)
-            KVCell(k: "架构", v: s.machine ?? "—")
-            Divider().overlay(Color.lmiLine)
-            KVCell(k: "端口", v: "控制台 \(s.ports?.http ?? app.server?.port ?? 80) · 相册 \(s.ports?.album ?? 0) · 影音 \(s.ports?.video ?? 0) · 网盘 \(s.ports?.pan ?? 0)")
+        let http = s.ports?.http ?? app.server?.port ?? 80
+        let ports = "控制台 \(http) · 相册 \(s.ports?.album ?? 0) · 影音 \(s.ports?.video ?? 0) · 网盘 \(s.ports?.pan ?? 0)"
+        return VStack(spacing: 0) {
+            info("内核", "square.3.layers.3d", s.kernel ?? "—")
+            Divider()
+            info("架构", "cube", s.machine ?? "—")
+            Divider()
+            info("端口", "terminal", ports)
         }
-        .cardBackground()
+        .overviewPanel(vertical: 3)
     }
 
-    private func barRow(_ title: String, value: Double, detail: String, tint: Color) -> some View {
-        VStack(spacing: 6) {
-            HStack {
-                Text(title)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(Color.lmiText)
-                Spacer()
-                Text(detail)
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundColor(Color.lmiMuted)
-            }
-            Bar(value: value, tint: tint)
+    private func info(_ title: String, _ icon: String, _ value: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: icon).frame(width: 17).accessibilityHidden(true)
+            Text(title).fixedSize()
+            Spacer(minLength: 0)
+            Text(value).foregroundColor(.lmiText)
+                .multilineTextAlignment(.trailing)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, 5)
         }
+        .foregroundColor(.lmiMuted)
+        .font(.system(size: 12.8))
+        .frame(minHeight: 32)
+        .accessibilityElement(children: .combine)
     }
 
-    private func miniStat(_ k: String, _ v: String) -> some View {
-        VStack(spacing: 4) {
-            Text(v)
-                .font(.system(size: 15, weight: .medium, design: .rounded))
-                .foregroundColor(Color.lmiText)
-            Text(k)
-                .font(.system(size: 11))
-                .foregroundColor(Color.lmiMuted)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 10)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.lmiField)
-        )
-    }
-
-    // MARK: - 数据
-
-    private func load() async {
-        guard let api = app.api else { return }
+    @MainActor private func load() async {
+        guard let api = app.api, !loading else { return }
         loading = true
+        defer { loading = false }
         do {
             status = try await api.status()
             error = nil
         } catch {
-            self.error = error.localizedDescription
+            if !Task.isCancelled { self.error = error.localizedDescription }
         }
-        loading = false
+    }
+}
+
+// Only the artwork is static. Host, uptime, network and timestamp are live labels.
+private struct OverviewHost: View {
+    let status: ServerStatus?
+    let fallback: String
+    var stale = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(status?.host ?? fallback)
+                        .font(.system(size: 26, weight: .semibold))
+                        .lineLimit(2).minimumScaleFactor(0.7)
+                    if let status {
+                        HStack(spacing: 6) {
+                            let accent = stale ? Color.orange : Color(red: 0.32, green: 0.94, blue: 0.72)
+                            Circle().fill(accent).frame(width: 8, height: 8)
+                                .overlay(Circle().stroke(accent.opacity(0.24), lineWidth: 5))
+                            Text(stale ? "未更新" : "在线").fontWeight(.semibold).foregroundColor(accent)
+                            Text("·  已运行 " + Fmt.uptime(status.uptime))
+                        }
+                        .font(.system(size: 13.5)).lineLimit(1).minimumScaleFactor(0.72)
+                    } else {
+                        Text("正在获取设备状态").font(.system(size: 13.5))
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 12)
+                Image(decorative: "OverviewNAS").resizable().scaledToFit()
+                    .frame(minWidth: 92, idealWidth: 148, maxWidth: 148, maxHeight: 106)
+            }
+            .padding(.leading, 20).padding(.trailing, 8)
+            .frame(minHeight: 106)
+            Group {
+                if let status {
+                    network(status)
+                } else {
+                    Label("请稍候", systemImage: "ellipsis").frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .font(.system(size: 12.5, weight: .medium))
+            .padding(.vertical, 8)
+            .frame(minHeight: 44)
+            .overlay(alignment: .top) { Color.white.opacity(0.22).frame(height: 0.6) }
+            .padding(.horizontal, 18)
+            .background(Color.black.opacity(0.14))
+        }
+        .foregroundColor(.white)
+        .background(Image(decorative: "OverviewSky").resizable())
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .shadow(color: Color.lmiBlue.opacity(0.18), radius: 12, y: 6)
+    }
+
+    private func network(_ status: ServerStatus) -> some View {
+        let ssid = status.wifi?.ssid ?? ""
+        let name = Label(ssid.isEmpty ? "有线 / 未知网络" : "Wi-Fi " + ssid,
+                         systemImage: ssid.isEmpty ? "network" : "wifi")
+        let timestamp = Text(status.time ?? "").monospacedDigit()
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 0) {
+                name.fixedSize()
+                Spacer(minLength: 8)
+                timestamp.fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                name.fixedSize(horizontal: false, vertical: true)
+                timestamp
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+private struct OverviewLoadingView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var animating = false
+
+    var body: some View {
+        VStack(spacing: 12) {
+            OverviewHost(status: nil, fallback: "正在连接 NAS")
+            VStack(spacing: 15) {
+                ForEach(0..<2) { _ in
+                    VStack(spacing: 10) {
+                        HStack {
+                            Capsule().frame(width: 68, height: 12)
+                            Spacer()
+                            Capsule().frame(width: 118, height: 12)
+                        }
+                        Capsule().frame(height: 7)
+                    }
+                }
+                Divider()
+                HStack(spacing: 12) {
+                    ForEach(0..<4) { _ in RoundedRectangle(cornerRadius: 10).frame(height: 44) }
+                }
+            }
+            .foregroundColor(.lmiLine)
+            .opacity(animating ? 0.4 : 0.8)
+            .animation(animating ? .easeInOut(duration: 0.9).repeatForever(autoreverses: true) : nil, value: animating)
+            .overviewPanel()
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("正在连接 NAS，获取设备状态")
+        .onAppear { animating = scenePhase == .active && !reduceMotion }
+        .onChange(of: scenePhase) { phase in animating = phase == .active && !reduceMotion }
+        .onChange(of: reduceMotion) { reduced in animating = !reduced && scenePhase == .active }
     }
 }

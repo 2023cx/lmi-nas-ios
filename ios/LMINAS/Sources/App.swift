@@ -68,7 +68,17 @@ struct MainTabView: View {
     var body: some View {
         TabView(selection: $tab) {
             OverviewView(tab: $tab)
-                .tabItem { Label("概览", systemImage: "square.grid.2x2") }
+                .tabItem {
+                    Label {
+                        Text("概览")
+                    } icon: {
+                        if tab == 0 {
+                            Image("OverviewTabActive").renderingMode(.original)
+                        } else {
+                            Image(systemName: "square.grid.2x2")
+                        }
+                    }
+                }
                 .tag(0)
 
             FilesView()
