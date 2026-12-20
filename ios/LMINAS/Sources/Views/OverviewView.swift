@@ -1,7 +1,7 @@
 import SwiftUI
 
 private enum OverviewSheet: String, Identifiable {
-    case docker, clash, ai
+    case docker, clash, ai, parse
     var id: String { rawValue }
 }
 
@@ -70,6 +70,7 @@ struct OverviewView: View {
                 case .docker: DockerView().environmentObject(app)
                 case .clash: ClashView().environmentObject(app)
                 case .ai: AIView().environmentObject(app)
+                case .parse: ParseView().environmentObject(app)
                 }
             }
         }
@@ -229,6 +230,7 @@ struct OverviewView: View {
                 entry("网盘", "OverviewCloud") { tab = 4 }
                 entry("Docker", "OverviewDocker") { sheet = .docker }
                 entry("Mihomo", "OverviewMihomo") { sheet = .clash }
+                entrySymbol("链接下载", "arrow.down.circle.fill") { sheet = .parse }
             }
         }
         .overviewPanel(horizontal: 13)
@@ -240,6 +242,22 @@ struct OverviewView: View {
                 Image(decorative: asset).resizable().scaledToFit().frame(maxWidth: 44, maxHeight: 44)
                 Text(title).font(.system(size: 12.3, weight: .medium))
                     .foregroundColor(.lmiText).lineLimit(1).minimumScaleFactor(0.75)
+            }
+            .frame(maxWidth: .infinity, minHeight: 68)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(CardButtonStyle())
+    }
+
+    private func entrySymbol(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 9) {
+                Image(systemName: symbol)
+                    .font(.system(size: 30, weight: .regular))
+                    .foregroundColor(Color.lmiBlue)
+                    .frame(maxWidth: 40, maxHeight: 40)
+                Text(title).font(.system(size: 12, weight: .medium))
+                    .foregroundColor(.lmiText).lineLimit(1).minimumScaleFactor(0.7)
             }
             .frame(maxWidth: .infinity, minHeight: 68)
             .contentShape(Rectangle())
