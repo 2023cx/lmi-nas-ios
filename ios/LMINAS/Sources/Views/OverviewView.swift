@@ -1,7 +1,7 @@
 import SwiftUI
 
 private enum OverviewSheet: String, Identifiable {
-    case docker, clash
+    case docker, clash, ai
     var id: String { rawValue }
 }
 
@@ -43,6 +43,7 @@ struct OverviewView: View {
                     if let s = status {
                         OverviewHost(status: s, fallback: app.server?.host ?? "NAS", stale: error != nil)
                         resourceCard(s)
+                        aiCard
                         entryCard
                         serviceCard(s)
                         infoCard(s)
@@ -68,6 +69,7 @@ struct OverviewView: View {
                 switch destination {
                 case .docker: DockerView().environmentObject(app)
                 case .clash: ClashView().environmentObject(app)
+                case .ai: AIView().environmentObject(app)
                 }
             }
         }
@@ -183,6 +185,38 @@ struct OverviewView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(title))
         .accessibilityValue(Text(value))
+    }
+
+    private var aiCard: some View {
+        Button { sheet = .ai } label: {
+            HStack(spacing: 12) {
+                ZStack {
+                    Circle().fill(Color.lmiBlue.opacity(0.12)).frame(width: 42, height: 42)
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundColor(.lmiBlue)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("AI 助手")
+                        .font(.system(size: 15.5, weight: .semibold))
+                        .foregroundColor(.lmiText)
+                    Text("本地模型 · 查状态 / 翻文件 / 装容器")
+                        .font(.system(size: 11.8))
+                        .foregroundColor(.lmiMuted)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 6)
+                Text("问一问")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(.lmiBlue)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(.lmiMuted)
+            }
+            .tappableCard(padding: 14)
+        }
+        .buttonStyle(CardButtonStyle())
+        .accessibilityLabel("AI 助手")
     }
 
     private var entryCard: some View {

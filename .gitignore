@@ -1,4 +1,25 @@
+# build outputs and local artifacts
+out/
+tools/m0/out/
+*.img
+*.cpio.gz
+*.tar.gz
+*.apk
+kernel/
+d80/
+__pycache__/
+*.pyc
+# IME data downloads (re-fetch with tools/m1/ime/fetch-data.sh)
+tools/m1/ime/data/
+
+# iOS build artifacts
 ios/build/
-ios/*.xcodeproj/
+ios/LMINAS.xcodeproj/
+ios/DerivedData/
 *.ipa
-.DS_Store
+device-backup/
+_backup/
+
+# flash tool: generated stage manifest and packaged bundle/EXE
+tools/flash/stage/manifest.json
+tools/flash/dist/

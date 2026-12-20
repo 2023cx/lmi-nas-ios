@@ -710,4 +710,117 @@ struct LmiAPI {
                                                "/api/clash/unapply", [:], timeout: 60)
         return r.messages ?? []
     }
+
+    // MARK: - AI 助手（lmiweb :80）
+
+    func aiStatus() async throws -> AIStatus {
+        try await get(AIStatus.self, .web, "/api/ai/status")
+    }
+
+    func aiTools() async throws -> AIToolsResp {
+        try await get(AIToolsResp.self, .web, "/api/ai/tools")
+    }
+
+    func aiPerms() async throws -> AIPermsResp {
+        try await get(AIPermsResp.self, .web, "/api/ai/perms")
+    }
+
+    /// 只提交改动的那几项，服务端按 key 合并
+    @discardableResult
+    func aiSetPerms(_ patch: [String: Bool]) async throws -> AIPermsResp {
+        try await post(AIPermsResp.self, .web, "/api/ai/perms", ["perms": patch])
+    }
+
+    /// 执行一个受控动作；写操作必须 confirm=true，否则服务端 403
+    func aiAct(_ action: String, args: [String: Any], confirm: Bool) async throws -> AIActResp {
+        var body: [String: Any] = ["action": action, "args": args]
+        if confirm { body["confirm"] = true }
+        return try await post(AIActResp.self, .web, "/api/ai/act", body, timeout: 120)
+    }
+
+    @discardableResult
+    func aiUse(_ id: String) async throws -> SimpleOK {
+        try await post(SimpleOK.self, .web, "/api/ai/use", ["id": id], timeout: 40)
+    }
+
+    @discardableResult
+    func aiService(_ action: String) async throws -> SimpleOK {
+        try await post(SimpleOK.self, .web, "/api/ai/service", ["action": action], timeout: 40)
+    }
+
+    func aiInstall(_ id: String) async throws -> AIInstallResp {
+        try await post(AIInstallResp.self, .web, "/api/ai/install", ["id": id], timeout: 60)
+    }
+
+    /// 流式对话。服务端把 llama-server 的 SSE 原样转发过来，这里只挑 delta 里的正文和思考。
+    /// 返回 AsyncThrowingStream：视图里 `for try await` 就能直接在主线程逐块更新，
+    /// 取消 Task 会连带取消 URLSession 请求（onTermination 里 cancel）。
+    func aiChat(messages: [[String: Any]], temperature: Double, maxTokens: Int)
+        -> AsyncThrowingStream<AIChatEvent, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    guard let u = url(.web, "/api/ai/chat") else { throw LmiError("地址不正确") }
+                    var req = URLRequest(url: u)
+                    req.httpMethod = "POST"
+                    authorize(&req, .web, auth: true)
+                    req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+                    req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+                    req.timeoutInterval = 300
+                    req.httpBody = try JSONSerialization.data(withJSONObject: [
+                        "messages": messages,
+                        "temperature": max(0, min(2, temperature)),
+                        "max_tokens": max(16, min(2048, maxTokens)),
+                        "stream": true,
+                    ])
+
+                    let (bytes, resp) = try await URLSession.shared.bytes(for: req)
+                    guard let http = resp as? HTTPURLResponse else { throw LmiError("服务器没有响应") }
+                    if http.statusCode == 401 { throw LmiError("账号或密码不对，请重新登录") }
+                    if !(200..<300).contains(http.statusCode) {
+                        var text = ""
+                        for try await line in bytes.lines {
+                            text += line
+                            if text.count > 400 { break }
+                        }
+                        if let d = text.data(using: .utf8),
+                           let obj = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
+                           let msg = obj["error"] as? String {
+                            throw LmiError(msg)
+                        }
+                        throw LmiError("推理服务返回 \(http.statusCode)")
+                    }
+
+                    var times: AIChatTimes?
+                    for try await line in bytes.lines {
+                        try Task.checkCancellation()
+                        guard line.hasPrefix("data:") else { continue }
+                        let raw = String(line.dropFirst(5)).trimmingCharacters(in: .whitespaces)
+                        if raw.isEmpty || raw == "[DONE]" { continue }
+                        guard let d = raw.data(using: .utf8),
+                              let obj = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { continue }
+                        if let t = obj["timings"] as? [String: Any] {
+                            times = AIChatTimes(
+                                predicted_n: (t["predicted_n"] as? NSNumber)?.intValue,
+                                predicted_per_second: (t["predicted_per_second"] as? NSNumber)?.doubleValue)
+                        }
+                        guard let choices = obj["choices"] as? [[String: Any]],
+                              let delta = choices.first?["delta"] as? [String: Any] else { continue }
+                        if let c = delta["content"] as? String, !c.isEmpty {
+                            continuation.yield(.content(c))
+                        }
+                        if let r = delta["reasoning_content"] as? String, !r.isEmpty {
+                            continuation.yield(.reasoning(r))
+                        }
+                    }
+                    continuation.yield(.finished(times))
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
 }
