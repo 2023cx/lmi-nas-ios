@@ -32,6 +32,18 @@ struct SettingsView: View {
 
             Section {
                 NavigationLink {
+                    SystemUpdateView().environmentObject(app)
+                } label: {
+                    row("arrow.down.circle", "系统更新", "检查并安装")
+                }
+            } header: {
+                Text("系统")
+            } footer: {
+                Text("从 nas.fush.top 取最新版本号，用浏览器下载更新包后在这里导入，装完 NAS 会自动重启。")
+            }
+
+            Section {
+                NavigationLink {
                     AboutView()
                 } label: {
                     row("info.circle", "关于", version)
