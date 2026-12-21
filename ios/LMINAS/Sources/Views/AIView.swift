@@ -26,6 +26,8 @@ struct AIView: View {
     @State private var error: String?
     @State private var toast: String?
     @State private var pendingWrite: AIToolSpec?
+    /// 一次提问里自动回灌的次数上限，防止模型来回搜/读停不下来
+    @State private var autoRound = 0
 
     @State private var showModels = false
     @State private var showPerms = false
@@ -444,6 +446,7 @@ struct AIView: View {
     private func send(_ text: String) {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !body.isEmpty, !streaming, app.api != nil else { return }
+        if text == input { autoRound = 0 }      // 手动发新问题，计数器归零
         guard !sessions.isEmpty else { return }
         if text == input { input = "" }
         let i = index
@@ -613,6 +616,20 @@ struct AIView: View {
     private func interpret(_ spec: AIToolSpec) {
         let key = spec.action + "|" + spec.argsText
         guard let out = toolRuns[key]?.output, !out.isEmpty else { return }
+        guard autoRound < 2 else {
+            toast = "已经自动查了两轮了，想要更具体的结果就直接说"
+            return
+        }
+        autoRound += 1
+        // 联网结果要「照着答」：一刀切 1200 字会把搜索结果拦腰截断，模型只能含糊其辞
+        if spec.action == "web_search" || spec.action == "web_fetch" {
+            send("这是「联网查询」的结果，请直接回答我上一个问题：\n"
+                 + "1) 只用在结果里出现的事实；结果里没有的，就明说没查到，不要编；\n"
+                 + "2) 答案里带上用到的链接；\n"
+                 + "3) 不要再输出动作，除非确实要抓某条正文。\n\n"
+                 + String(out.prefix(4000)))
+            return
+        }
         let text = "刚执行的动作 \(spec.action) 返回如下结果，请用一两句话解读：\n\(out.prefix(1200))"
         send(text)
     }
