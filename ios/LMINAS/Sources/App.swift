@@ -7,7 +7,7 @@ struct LMINASApp: App {
 
     init() {
         // 系统空闲时唤醒做增量备份（免费签名也能注册，调不调度由系统决定）
-        BGTaskScheduler.shared.register(forTaskWithIdentifier: "com.lmi.nas.ios.backup",
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: "com.palnas.app.backup",
                                         using: nil) { task in
             guard let t = task as? BGProcessingTask else {
                 task.setTaskCompleted(success: false)

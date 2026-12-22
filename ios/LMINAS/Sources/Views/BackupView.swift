@@ -34,7 +34,7 @@ struct BackupView: View {
         .alert("没有相册权限", isPresented: $denyHint) {
             Button("知道了", role: .cancel) {}
         } message: {
-            Text("去 设置 → 隐私与安全性 → 照片，允许 LMI NAS 访问相册后再回来。")
+            Text("去 设置 → 隐私与安全性 → 照片，允许 掌纳思 访问相册后再回来。")
         }
     }
 

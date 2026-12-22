@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>zh_CN</string>
 	<key>CFBundleDisplayName</key>
-	<string>LMI NAS</string>
+	<string>掌纳思</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -53,14 +53,14 @@
 	</array>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
-		<string>com.lmi.nas.ios.backup</string>
+		<string>com.palnas.app.backup</string>
 	</array>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>读取相册，把照片增量备份到你自己的 NAS；只上传你选择开启备份的照片，不会上传到任何第三方。</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>需要时把 NAS 上的照片存回相册。</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>需要访问局域网内的 LMI NAS，用于浏览文件、相册、影音和网盘。</string>
+	<string>需要访问局域网内的 掌纳思，用于浏览文件、相册、影音和网盘。</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>

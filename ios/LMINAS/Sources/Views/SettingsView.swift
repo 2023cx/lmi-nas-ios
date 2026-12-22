@@ -266,7 +266,7 @@ struct AboutView: View {
                 KVCell(k: "最低系统", v: "iOS 16.0")
             }
             Section {
-                Text("LMI NAS 是跑在手机上的家庭服务器：控制台、相册、影音、网盘、链接下载全部原生对接，密码只存在本机钥匙串。")
+                Text("掌纳思 是跑在手机上的家庭服务器：控制台、相册、影音、网盘、链接下载全部原生对接，密码只存在本机钥匙串。")
                     .font(.system(size: 12.5))
                     .foregroundColor(Color.lmiMuted)
                     .lineSpacing(3)

@@ -1,6 +1,6 @@
-# LMI NAS · iOS 客户端
+# 掌纳思 · iOS 客户端
 
-全原生 SwiftUI 客户端，直接对接 LMI NAS 的四个 Python 服务（控制台 / 相册 / 影音 / 网盘），
+全原生 SwiftUI 客户端，直接对接 掌纳思 的四个 Python 服务（控制台 / 相册 / 影音 / 网盘），
 不依赖任何第三方库，也不内嵌 WebView。
 
 ```

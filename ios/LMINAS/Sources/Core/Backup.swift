@@ -32,7 +32,7 @@ enum BackupPhase: String {
 ///     编辑过的照片取 `fullSizePhoto`，就是相册里看到的那一版。
 final class LmiBackup: ObservableObject {
     static let shared = LmiBackup()
-    static let bgTaskId = "com.lmi.nas.ios.backup"
+    static let bgTaskId = "com.palnas.app.backup"
 
     // MARK: - 界面状态（只在主线程写）
 

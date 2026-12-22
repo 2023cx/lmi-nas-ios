@@ -93,7 +93,7 @@ struct ConnectView: View {
             }
             .padding(.top, 26)
 
-            Text("LMI NAS")
+            Text("掌纳思")
                 .font(.system(size: 27, weight: .semibold))
                 .foregroundColor(Color.lmiText)
             Text("私有云 · 手机客户端")

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""LMI NAS iOS 客户端 —— 一条命令从源码到 IPA。
+"""掌纳思 iOS 客户端 —— 一条命令从源码到 IPA。
 
 做的事：组装干净工作树（只含 ios/ 和 workflow）→ 建仓库 → 推送 →
 轮询 GitHub Actions 的 macOS 机器编译 → 把 IPA 下载回本地。
@@ -259,7 +259,7 @@ def main() -> None:
             info = api("POST", "/user/repos", token, {
                 "name": repo,
                 "private": args.private,
-                "description": "LMI NAS iOS 客户端（自动编译产出 IPA）",
+                "description": "掌纳思 iOS 客户端（自动编译产出 IPA）",
                 "has_issues": False, "has_wiki": False, "auto_init": False,
             })
             log("    已创建：%s" % info["html_url"])

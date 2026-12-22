@@ -81,7 +81,7 @@ def ensure_repo(pat, owner, name, private):
     print("· 仓库不存在，尝试创建…")
     code, repo = api("/user/repos", pat, "POST", {
         "name": name, "private": private, "auto_init": False,
-        "description": "LMI NAS（K30 Pro 双系统）+ iOS 客户端",
+        "description": "掌纳思（K30 Pro 双系统）+ iOS 客户端",
     })
     if code not in (200, 201):
         die("创建仓库失败 %s：%s\n（可先在网页建一个空仓库再重跑）" % (code, repo.get("message")))

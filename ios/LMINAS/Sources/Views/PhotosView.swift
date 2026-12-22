@@ -545,7 +545,7 @@ private struct AlbumDestination: View {
 private enum PhotoTransfer {
     static func authorize() async throws {
         let result = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
-        guard result == .authorized || result == .limited else { throw LmiError("请在系统设置中允许 LMI NAS 添加照片。") }
+        guard result == .authorized || result == .limited else { throw LmiError("请在系统设置中允许 掌纳思 添加照片。") }
     }
 
     static func save(_ photo: Photo, api: LmiAPI) async throws {
