@@ -41,6 +41,7 @@ jobs:
         working-directory: ios
         run: |
           set -o pipefail
+          set +e
           xcodebuild \
             -project LMINAS.xcodeproj \
             -scheme LMINAS \
@@ -54,7 +55,13 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             PROVISIONING_PROFILE_SPECIFIER="" \
             DEVELOPMENT_TEAM="" \
-            | tail -60
+            2>&1 | tee /tmp/archive.log | tail -60
+          rc=${PIPESTATUS[0]}
+          if [ "$rc" != "0" ]; then
+            echo "=== 编译错误（完整日志里所有 error: 行）==="
+            grep -n -i -m 40 'error:' /tmp/archive.log || tail -80 /tmp/archive.log
+          fi
+          exit $rc
 
       - name: Package IPA
         working-directory: ios
