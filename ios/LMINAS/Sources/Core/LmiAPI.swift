@@ -752,10 +752,22 @@ struct LmiAPI {
         try await post(AIInstallResp.self, .web, "/api/ai/install", ["id": id], timeout: 60)
     }
 
+    /// AI 能力与系统策略。policy.text 非空说明后端支持下发策略（00-system.txt）。
+    func aiTools() async throws -> [String: Any] {
+        guard let u = url(.web, "/api/ai/tools") else { throw LmiError("地址不正确") }
+        var req = URLRequest(url: u)
+        authorize(&req, .web, auth: true)
+        let data = try await send(req, timeout: 15)
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+    }
+
     /// 流式对话。服务端把 llama-server 的 SSE 原样转发过来，这里只挑 delta 里的正文和思考。
     /// 返回 AsyncThrowingStream：视图里 `for try await` 就能直接在主线程逐块更新，
     /// 取消 Task 会连带取消 URLSession 请求（onTermination 里 cancel）。
-    func aiChat(messages: [[String: Any]], temperature: Double, maxTokens: Int)
+    /// clientActions：告诉后端「我会执行哪些动作」，后端据此裁剪策略段；
+    /// 老后端忽略这个字段，行为不变。
+    func aiChat(messages: [[String: Any]], temperature: Double, maxTokens: Int,
+                clientActions: [String] = [])
         -> AsyncThrowingStream<AIChatEvent, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
@@ -767,12 +779,14 @@ struct LmiAPI {
                     req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
                     req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
                     req.timeoutInterval = 300
-                    req.httpBody = try JSONSerialization.data(withJSONObject: [
+                    var payload: [String: Any] = [
                         "messages": messages,
                         "temperature": max(0, min(2, temperature)),
                         "max_tokens": max(16, min(2048, maxTokens)),
                         "stream": true,
-                    ])
+                    ]
+                    if !clientActions.isEmpty { payload["client_actions"] = clientActions }
+                    req.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
                     let (bytes, resp) = try await URLSession.shared.bytes(for: req)
                     guard let http = resp as? HTTPURLResponse else { throw LmiError("服务器没有响应") }

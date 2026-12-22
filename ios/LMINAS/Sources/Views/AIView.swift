@@ -28,6 +28,8 @@ struct AIView: View {
     @State private var pendingWrite: AIToolSpec?
     /// 一次提问里自动回灌的次数上限，防止模型来回搜/读停不下来
     @State private var autoRound = 0
+    /// NAS 能下发系统策略（00-system.txt）时为 true：动作表交给后端注入
+    @State private var policyOK = false
 
     @State private var showModels = false
     @State private var showPerms = false
@@ -441,6 +443,13 @@ struct AIView: View {
         } catch {
             self.error = error.localizedDescription
         }
+        // 策略探测：拿到 policy.text 说明后端会注入动作表/规则，就不再塞本地 SPEC。
+        // 老固件没这个字段、或请求失败，都保持 false，走内置提示词。
+        if let t = try? await api.aiTools(),
+           let p = t["policy"] as? [String: Any],
+           let text = p["text"] as? String, !text.isEmpty {
+            policyOK = true
+        }
     }
 
     private func send(_ text: String) {
@@ -457,7 +466,8 @@ struct AIView: View {
 
     private func start() {
         guard let api = app.api, !streaming else { return }
-        let payload = AISelfInfo.payload(session.messages, status: status, params: params)
+        let payload = AISelfInfo.payload(session.messages, status: status, params: params,
+                                          policyOK: policyOK)
         streaming = true
         streamText = ""
         streamThink = ""
@@ -467,7 +477,8 @@ struct AIView: View {
             do {
                 for try await ev in api.aiChat(messages: payload,
                                                temperature: params.temperature,
-                                               maxTokens: params.maxTokens) {
+                                               maxTokens: params.maxTokens,
+                                               clientActions: AIToolCatalog.all) {
                     switch ev {
                     case .content(let s): streamText += s
                     case .reasoning(let s): streamThink += s

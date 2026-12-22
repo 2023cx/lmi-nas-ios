@@ -248,11 +248,15 @@ enum AISelfInfo {
     }
 
     /// 请求体：system 永远在第 1 条，历史只带最后 11 条（后端也只保留这么多）
-    static func payload(_ messages: [AIMessage], status: AIStatus?, params: AIParams) -> [[String: Any]] {
+    /// policyOK：NAS 能下发系统策略时，动作表 / 规则 / 上限都由后端注入，
+    /// 这里不再拼 AIToolCatalog.spec，否则同一张表出现两遍、白吃 4K 上下文。
+    static func payload(_ messages: [AIMessage], status: AIStatus?, params: AIParams,
+                        policyOK: Bool = false) -> [[String: Any]] {
+        let custom = params.system.isEmpty || params.system == Self.defaultSystem ? "" : params.system
+        let base = custom.isEmpty ? (policyOK ? "" : Self.defaultSystem) : custom
         var out: [[String: Any]] = [[
             "role": "system",
-            "content": (params.system.isEmpty ? Self.defaultSystem : params.system)
-                + text(status) + AIToolCatalog.spec,
+            "content": base + text(status) + (policyOK ? "" : AIToolCatalog.spec),
         ]]
         for m in messages.suffix(11) {
             let body = m.isUser ? m.content : fixSelfClaim(m.content, status: status)

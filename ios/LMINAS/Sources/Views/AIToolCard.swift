@@ -98,20 +98,36 @@ enum AIMarkdown {
         return out
     }
 
+    /// 4B 模型常把 {"action":"x","args":{}} 写成 {"action":"x","args:{}}（少个引号）。
+    /// 只补这类明显笔误，不做模糊匹配，免得把普通代码块误判成动作。
+    private static func parseDict(_ raw: String) -> [String: Any]? {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fixed = s
+            .replacingOccurrences(of: "\"(\\w+)\\s*:", with: "\"$1\":", options: .regularExpression)
+            .replacingOccurrences(of: ",\\s*([}\\]])", with: "$1", options: .regularExpression)
+            .replacingOccurrences(of: "\u{201c}", with: "\"")
+            .replacingOccurrences(of: "\u{201d}", with: "\"")
+        for cand in [s, fixed] where !cand.isEmpty {
+            if let d = cand.data(using: .utf8),
+               let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] {
+                return o
+            }
+        }
+        return nil
+    }
+
     /// 整段就是一个动作 JSON（R1 蒸馏版经常这么输出，不带围栏）
     static func wholeTool(_ raw: String) -> AIToolSpec? {
         let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard t.hasPrefix("{"), t.hasSuffix("}"),
-              let data = t.data(using: .utf8),
-              let dict = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let dict = parseDict(t),
               let action = dict["action"] as? String,
               AIToolCatalog.isKnown(action) else { return nil }
         return spec(action: action, dict: dict)
     }
 
     private static func toolSpec(lang: String, code: String) -> AIToolSpec? {
-        guard let data = code.trimmingCharacters(in: .whitespacesAndNewlines).data(using: .utf8),
-              let dict = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+        guard let dict = parseDict(code),
               let action = dict["action"] as? String, !action.isEmpty else { return nil }
         // 明确写了 tool 就照做（哪怕动作不存在，也让用户看到服务端的报错）；
         // json / 裸代码块则必须是已知动作，否则只是普通代码示例。
