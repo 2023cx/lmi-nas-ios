@@ -50,7 +50,8 @@ struct AIView: View {
         sessions.isEmpty ? AISession() : sessions[index]
     }
 
-    private var messages: [AIMessage] { session.messages }
+    /// 只渲染用户看得见的消息（工具结果回灌的 hidden 消息不上屏）
+    private var messages: [AIMessage] { session.messages.filter { !$0.isHidden } }
 
     var body: some View {
         NavigationStack {
@@ -464,6 +465,17 @@ struct AIView: View {
         start()
     }
 
+    /// 工具结果回灌：作为 hidden 消息进上下文，界面上不出现「我发的」气泡。
+    private func sendInternal(_ text: String) {
+        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !body.isEmpty, !streaming, app.api != nil, !sessions.isEmpty else { return }
+        let i = index
+        var m = AIMessage(role: "user", content: body)
+        m.hidden = true
+        sessions[i].messages.append(m)
+        start()
+    }
+
     private func start() {
         guard let api = app.api, !streaming else { return }
         let payload = AISelfInfo.payload(session.messages, status: status, params: params,
@@ -634,7 +646,7 @@ struct AIView: View {
         autoRound += 1
         // 联网结果要「照着答」：一刀切 1200 字会把搜索结果拦腰截断，模型只能含糊其辞
         if spec.action == "web_search" || spec.action == "web_fetch" {
-            send("这是「联网查询」的结果，请直接回答我上一个问题：\n"
+            sendInternal("这是「联网查询」的结果，请直接回答我上一个问题：\n"
                  + "1) 只用在结果里出现的事实；结果里没有的，就明说没查到，不要编；\n"
                  + "2) 答案里带上用到的链接；\n"
                  + "3) 不要再输出动作，除非确实要抓某条正文；\n"
@@ -643,12 +655,12 @@ struct AIView: View {
             return
         }
         let text = "刚执行的动作 \(spec.action) 返回如下结果，请用一两句话解读：\n\(out.prefix(1200))"
-        send(text)
+        sendInternal(text)
     }
 
     private var exportText: String {
         var lines = ["# " + session.title, ""]
-        for m in session.messages {
+        for m in session.messages where !m.isHidden {
             lines.append(m.isUser ? "**我**" : "**AI**")
             lines.append(m.content)
             if let meta = m.meta { lines.append("_\(meta)_") }

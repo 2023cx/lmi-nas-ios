@@ -108,8 +108,11 @@ struct AIMessage: Codable, Identifiable, Equatable {
     var content: String
     var meta: String?       // 速度 / 已停止 之类的脚注
     var thinking: String?   // R1 蒸馏版的思考内容
+    /// 工具结果回灌用的内部消息：进上下文，但不在聊天气泡里显示
+    var hidden: Bool?
 
     var isUser: Bool { role == "user" }
+    var isHidden: Bool { hidden == true }
 }
 
 struct AISession: Codable, Identifiable, Equatable {
