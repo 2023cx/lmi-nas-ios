@@ -735,7 +735,33 @@ struct LmiAPI {
     func aiAct(_ action: String, args: [String: Any], confirm: Bool) async throws -> AIActResp {
         var body: [String: Any] = ["action": action, "args": args]
         if confirm { body["confirm"] = true }
-        return try await post(AIActResp.self, .web, "/api/ai/act", body, timeout: 120)
+        // 手动解析：output 有时是字符串（logs / disk），有时是对象（web_search / docker 列表）。
+        // 用 Decodable 解 String? 遇到对象会整个请求失败，卡片只能显示「解析失败」。
+        guard let u = url(.web, "/api/ai/act") else { throw LmiError("地址不正确") }
+        var req = URLRequest(url: u)
+        req.httpMethod = "POST"
+        authorize(&req, .web, auth: true)
+        req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let data = try await send(req, timeout: 120)
+        let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        var out = AIActResp()
+        out.ok = obj["ok"] as? Bool
+        out.action = obj["action"] as? String
+        out.write = obj["write"] as? Bool
+        if let s = obj["output"] as? String {
+            out.output = s
+        } else if let o = obj["output"] {
+            if let d = try? JSONSerialization.data(withJSONObject: o,
+                                                   options: [.prettyPrinted, .sortedKeys]),
+               let s = String(data: d, encoding: .utf8) {
+                out.output = s
+            } else {
+                out.output = String(describing: o)
+            }
+        }
+        if out.ok == false, let e = obj["error"] as? String { throw LmiError(e) }
+        return out
     }
 
     @discardableResult
