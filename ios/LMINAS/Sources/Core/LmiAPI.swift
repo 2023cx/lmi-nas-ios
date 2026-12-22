@@ -753,7 +753,8 @@ struct LmiAPI {
     }
 
     /// AI 能力与系统策略。policy.text 非空说明后端支持下发策略（00-system.txt）。
-    func aiTools() async throws -> [String: Any] {
+    /// 注意不能叫 aiTools()：上面已有一个返回 AIToolsResp 的同名方法，会报 ambiguous use。
+    func aiPolicyInfo() async throws -> [String: Any] {
         guard let u = url(.web, "/api/ai/tools") else { throw LmiError("地址不正确") }
         var req = URLRequest(url: u)
         authorize(&req, .web, auth: true)

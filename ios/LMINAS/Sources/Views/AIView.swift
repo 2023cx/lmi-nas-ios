@@ -445,7 +445,7 @@ struct AIView: View {
         }
         // 策略探测：拿到 policy.text 说明后端会注入动作表/规则，就不再塞本地 SPEC。
         // 老固件没这个字段、或请求失败，都保持 false，走内置提示词。
-        if let t = try? await api.aiTools(),
+        if let t = try? await api.aiPolicyInfo(),
            let p = t["policy"] as? [String: Any],
            let text = p["text"] as? String, !text.isEmpty {
             policyOK = true
