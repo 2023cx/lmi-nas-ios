@@ -185,6 +185,21 @@ struct AIToolCardView: View {
         return isWrite ? "写操作 · 需确认" : "只读 · 自动执行"
     }
 
+    /// 联网结果不在卡片里铺开：用户要的是答案，不是搜索结果原文。
+    /// 全文仍然通过 interpret 回灌给模型。
+    private var displayOutput: String? {
+        guard let o = run?.output, !o.isEmpty else { return nil }
+        switch spec.action {
+        case "web_search": return "已联网搜索，结果已交给 AI 直接回答"
+        case "web_fetch": return "已读取网页正文，已交给 AI 直接回答"
+        default: return o
+        }
+    }
+
+    private var isWebAction: Bool {
+        spec.action == "web_search" || spec.action == "web_fetch"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 8) {
@@ -206,7 +221,7 @@ struct AIToolCardView: View {
                 .lineLimit(3)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-            if let run, let output = run.output, !output.isEmpty {
+            if let output = displayOutput {
                 Divider()
                 Text(output)
                     .font(.system(size: 12))
@@ -242,7 +257,7 @@ struct AIToolCardView: View {
                 .buttonStyle(CardButtonStyle())
                 .disabled(run?.running == true)
 
-                if run?.output != nil {
+                if run?.output != nil && !isWebAction {
                     Button(action: onInterpret) {
                         Text("让 AI 解读")
                             .font(.system(size: 12.5, weight: .medium))
