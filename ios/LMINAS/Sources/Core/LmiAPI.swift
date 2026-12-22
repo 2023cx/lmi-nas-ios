@@ -725,6 +725,27 @@ struct LmiAPI {
         try await get(AIPermsResp.self, .web, "/api/ai/perms")
     }
 
+    // MARK: 技能（查看 / 编辑 / 导入 / 删除）
+
+    func aiSkills() async throws -> AISkillsResp {
+        try await get(AISkillsResp.self, .web, "/api/ai/skills")
+    }
+
+    /// 取单个技能全文；name 可能是 "system"（系统规则）
+    func aiSkill(_ name: String) async throws -> AISkillResp {
+        try await get(AISkillResp.self, .web, "/api/ai/skill", ["name": name])
+    }
+
+    func aiSaveSkill(name: String, text: String) async throws -> AISkillResp {
+        try await post(AISkillResp.self, .web, "/api/ai/skill",
+                       ["name": name, "text": text], timeout: 30)
+    }
+
+    func aiDeleteSkill(_ name: String) async throws -> AISkillResp {
+        try await post(AISkillResp.self, .web, "/api/ai/skill/delete",
+                       ["name": name, "confirm": true])
+    }
+
     /// 只提交改动的那几项，服务端按 key 合并
     @discardableResult
     func aiSetPerms(_ patch: [String: Bool]) async throws -> AIPermsResp {

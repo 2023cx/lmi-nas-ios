@@ -34,6 +34,7 @@ struct AIView: View {
     @State private var showModels = false
     @State private var showPerms = false
     @State private var showParams = false
+    @State private var showSkills = false
     @State private var showSessions = false
 
     @State private var chatTask: Task<Void, Never>?
@@ -97,6 +98,9 @@ struct AIView: View {
                     params = saved
                     AIStore.saveParams(saved)
                 }
+            }
+            .sheet(isPresented: $showSkills) {
+                AISkillsSheet().environmentObject(app)
             }
             .sheet(isPresented: $showSessions) {
                 AISessionsSheet(sessions: $sessions, currentID: Binding(
@@ -411,6 +415,7 @@ struct AIView: View {
             Button { showSessions = true } label: { Label("会话", systemImage: "bubble.left.and.bubble.right") }
             Button { showParams = true } label: { Label("参数设置", systemImage: "slider.horizontal.3") }
             Button { showPerms = true } label: { Label("权限管理", systemImage: "lock.shield") }
+            Button { showSkills = true } label: { Label("技能", systemImage: "book") }
             Divider()
             ShareLink(item: exportText) {
                 Label("导出对话", systemImage: "square.and.arrow.up")

@@ -57,6 +57,38 @@ struct AIPermDef: Decodable, Identifiable {
     var id: String { key }
 }
 
+/// 技能清单里的一项（含系统规则 00-system.txt，policy=true）
+struct AISkillItem: Decodable, Identifiable {
+    var name: String
+    var title: String?
+    var triggers: String?
+    var bytes: Int?
+    var file: String?
+    var policy: Bool?
+    var builtin: Bool?
+    var brief: String?
+    var id: String { name }
+}
+
+struct AISkillsResp: Decodable {
+    var ok: Bool?
+    var dirs: [String]?
+    var items: [AISkillItem]?
+}
+
+/// 单个技能的全文
+struct AISkillResp: Decodable {
+    var ok: Bool?
+    var name: String?
+    var title: String?
+    var triggers: String?
+    var file: String?
+    var text: String?
+    var bytes: Int?
+    var policy: Bool?
+    var builtin: Bool?
+}
+
 struct AIPermsResp: Decodable {
     var ok: Bool?
     var perms: [String: Bool]?
