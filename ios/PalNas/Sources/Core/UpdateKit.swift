@@ -189,7 +189,7 @@ final class UpdateEngine: ObservableObject {
         // 更新包是 tar.gz，先看文件头（1f 8b）。选错文件时不用等推完才报错
         guard data.count > 2, data[data.startIndex] == 0x1f,
               data[data.startIndex + 1] == 0x8b else {
-            result = "这不是 .tar.gz 更新包（文件头不是 gzip）。请选 lmi-nas-x.y.z.tar.gz。"
+            result = "这不是 .tar.gz 更新包（文件头不是 gzip）。请选 pal-os-x.y.z.tar.gz。"
             resultBad = true
             return false
         }

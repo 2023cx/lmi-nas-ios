@@ -141,7 +141,7 @@ struct AIPermsSheet: View {
                     }
                 }
                 Section {
-                    Text("开关立即生效，存在 NAS 的 /etc/lmi-ai-perms.json。写操作即使打开，也仍需在对话里点「确认执行」。")
+                    Text("开关立即生效，存在 NAS 的 /etc/pal-ai-perms.json。写操作即使打开，也仍需在对话里点「确认执行」。")
                         .font(.system(size: 11.5))
                         .foregroundColor(.palMuted)
                 }

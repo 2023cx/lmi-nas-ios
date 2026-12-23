@@ -56,7 +56,6 @@ struct VideosView: View {
     @State private var destination: VideoCard?
     @State private var showSettings = false
     @State private var showFilters = false
-    @State private var showHistory = false
     @State private var confirmClear = false
     @State private var tab = CinemaTab.discover
     @State private var filter = CinemaFilter()
@@ -68,12 +67,6 @@ struct VideosView: View {
     @AppStorage("cinema.rotate") private var rotate = true
 
     private var discover: Bool { tab == .discover && !searching }
-    private var libraryStats: String {
-        var parts = ["电影 \(index.movies)", "剧集 \(index.cards.count - index.movies)"]
-        if files > 0 { parts.append("\(files) 个文件") }
-        if let bytes, bytes > 0 { parts.append(Fmt.bytes(bytes)) }
-        return parts.joined(separator: "  ·  ")
-    }
     private var continuing: [PlayHistory] {
         resume.values.sorted { ($0.updated ?? 0) > ($1.updated ?? 0) }
     }
@@ -145,9 +138,6 @@ struct VideosView: View {
             .accessibilityLabel(searching ? "关闭搜索" : "搜索影音库")
         }
         ToolbarItemGroup(placement: .navigationBarTrailing) {
-            Button { showFilters = true } label: {
-                Image(systemName: "slider.horizontal.3").foregroundColor(filter.active ? CinemaPalette.gold : .white)
-            }.accessibilityLabel("筛选与排序")
             Menu {
                 Button { showSettings = true } label: { Label("影音设置与刮削", systemImage: "gearshape") }
                 Button { Task { await load() } } label: { Label("刷新影库", systemImage: "arrow.clockwise") }
@@ -262,42 +252,8 @@ struct VideosView: View {
                         enabled: rotate && destination == nil && playing == nil && !showSettings && !showFilters,
                         details: { destination = $0 }, play: { play($0) })
             .padding(.horizontal, 15)
-        HStack {
-            Text(libraryStats).font(.caption).foregroundColor(CinemaPalette.muted).minimumScaleFactor(0.8).lineLimit(1)
-            Spacer(minLength: 5)
-            Button { pickRandom() } label: { Label("随机", systemImage: "shuffle").font(.caption.bold()).foregroundColor(CinemaPalette.ice) }
-        }.padding(.horizontal, 18)
-        if !history.isEmpty { historyStrip }
-        if !index.genres.isEmpty {
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 9) {
-                    ForEach(index.genres.prefix(14), id: \.self) { tag in
-                        Button { open(.library, genre: tag) } label: {
-                            Text(tag).font(.subheadline.weight(.medium)).padding(.horizontal, 16).frame(height: 37)
-                                .background(CinemaPalette.panel, in: Capsule())
-                                .overlay(Capsule().stroke(Color.white.opacity(0.08), lineWidth: 0.6))
-                        }.buttonStyle(.plain)
-                    }
-                }.padding(.horizontal, 16)
-            }
-        }
+        if !continuing.isEmpty { historyStrip }
         if !index.recent.isEmpty { row("最近入库", index.recent) { open(.library) } }
-        if !saved.isEmpty { row("我的想看", Array(saved.prefix(12))) { open(.saved) } }
-        if !index.ranked.isEmpty { row("高分佳作", index.ranked, ranked: true) { open(.library, sort: .rating) } }
-        if !index.shows.isEmpty { row("剧集精选", index.shows) { open(.shows) } }
-        if index.pending > 0 {
-            Button { open(.library, state: .untagged) } label: {
-                HStack {
-                    Image(systemName: "wand.and.stars").foregroundColor(CinemaPalette.ice)
-                    Text("待刮削"); Spacer(); Text("\(index.pending) 部").foregroundColor(CinemaPalette.muted)
-                    Image(systemName: "chevron.right").font(.caption)
-                }.padding(15).background(CinemaPalette.panel, in: RoundedRectangle(cornerRadius: 15))
-            }.buttonStyle(.plain).padding(.horizontal, 16)
-        }
-        Button { open(.library) } label: {
-            Label("浏览全部 \(index.cards.count) 部", systemImage: "square.grid.2x2").font(.subheadline.bold())
-                .frame(maxWidth: .infinity, minHeight: 46).background(CinemaPalette.panel, in: Capsule())
-        }.buttonStyle(.plain).padding(.horizontal, 16)
     }
 
     private func row(_ title: String, _ cards: [VideoCard], ranked: Bool = false, more: @escaping () -> Void) -> some View {
@@ -321,20 +277,12 @@ struct VideosView: View {
     }
 
     private var historyStrip: some View {
-        let showAll = showHistory || continuing.isEmpty
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text(showAll ? "播放记录" : "继续观看").font(.title3.bold())
-                Spacer()
-                if !continuing.isEmpty {
-                    Button(showAll ? "只看未完" : "全部记录") { showHistory.toggle() }.font(.subheadline).foregroundColor(CinemaPalette.muted)
-                }
-                Button { confirmClear = true } label: { Image(systemName: "trash").font(.subheadline).frame(width: 32, height: 32) }
-                    .foregroundColor(CinemaPalette.muted).accessibilityLabel("清空播放记录")
-            }.padding(.horizontal, 16)
+        VStack(alignment: .leading, spacing: 12) {
+            Text("继续观看").font(.title3.bold())
+                .accessibilityAddTraits(.isHeader).padding(.horizontal, 16)
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: 12) {
-                    ForEach(showAll ? history : continuing) { record in
+                    ForEach(continuing) { record in
                         Button { playing = PlayItem(id: record.id, title: record.title ?? "") } label: {
                             VStack(alignment: .leading, spacing: 7) {
                                 PosterImage(url: app.api?.artURL(record.backdrop ?? record.poster), title: record.title ?? "", tint: PosterImage.paletteTint(for: record.id))
@@ -349,12 +297,10 @@ struct VideosView: View {
                                 Text(record.title ?? "").font(.subheadline.weight(.medium)).lineLimit(1)
                                 Text(Fmt.date(record.updated)).font(.caption2).foregroundColor(CinemaPalette.muted)
                             }.frame(width: 172, alignment: .leading)
-                        }.buttonStyle(CardButtonStyle()).contextMenu {
-                            Button("移除这条记录", role: .destructive) { eraseHistory(record.id) }
-                        }
+                        }.buttonStyle(CardButtonStyle())
                     }
                 }.padding(.horizontal, 16)
-            }.id(showAll)
+            }
         }
     }
 
@@ -364,9 +310,14 @@ struct VideosView: View {
     }
 
     @ViewBuilder private var catalog: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             Text("\(results.count) 部").font(.headline)
             Spacer()
+            Button { showFilters = true } label: {
+                Image(systemName: "slider.horizontal.3").font(.subheadline)
+                    .foregroundColor(filter.active ? CinemaPalette.gold : CinemaPalette.ice)
+                    .frame(width: 36, height: 36)
+            }.accessibilityLabel("筛选")
             Menu {
                 Picker("排序", selection: $filter.sort) {
                     ForEach(CinemaSort.allCases, id: \.self) { Text($0.rawValue).tag($0) }

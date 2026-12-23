@@ -222,7 +222,7 @@ struct SystemUpdateView: View {
             Text("② 导入下载好的更新包")
                 .font(.system(size: 13, weight: .bold))
                 .foregroundColor(Color.palText)
-            Text("在系统「文件」或「下载」里选 lmi-nas-*.tar.gz，选中后会自动校验并推送到 NAS。")
+            Text("在系统「文件」或「下载」里选 pal-os-*.tar.gz，选中后会自动校验并推送到 NAS。")
                 .font(.system(size: 12))
                 .foregroundColor(Color.palMuted)
                 .lineSpacing(2)

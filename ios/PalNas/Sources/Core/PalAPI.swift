@@ -113,7 +113,7 @@ struct PalAPI {
         }
     }
 
-    // MARK: - 链接下载（lmilk :8086）
+    // MARK: - 链接下载（pallink :8086）
 
     /// 人机验证过完，把通行证 Cookie 交给服务端存住（之后解析 / 下载都带着）
     func saveClearance(host: String, ua: String, cookies: [[String: String]]) async throws -> SimpleOK {
@@ -121,7 +121,7 @@ struct PalAPI {
                        ["host": host, "ua": ua, "cookies": cookies])
     }
 
-    // MARK: - 控制台（lmiweb）
+    // MARK: - 控制台（palweb）
 
     func status() async throws -> ServerStatus {
         try await get(ServerStatus.self, .web, "/api/status")
@@ -383,13 +383,13 @@ struct PalAPI {
         url(.album, "/o/\(id)")
     }
 
-    // MARK: - 影音（lmivideo）
+    // MARK: - 影音（palvideo）
 
     func videos() async throws -> VideoList {
         try await get(VideoList.self, .video, "/api/list")
     }
 
-    // MARK: - 播放记录（lmi-video :8083）
+    // MARK: - 播放记录（pal-video :8083）
 
     func playHistory() async throws -> [PlayHistory] {
         (try await get(HistoryList.self, .video, "/api/history")).items ?? []
@@ -469,7 +469,7 @@ struct PalAPI {
         return url(.video, p)
     }
 
-    // MARK: - 影音库配置（lmivideo，与网页端「设置」面板同一组接口）
+    // MARK: - 影音库配置（palvideo，与网页端「设置」面板同一组接口）
 
     func videoRoots() async throws -> VideoRoots {
         try await get(VideoRoots.self, .video, "/api/roots")
@@ -526,7 +526,7 @@ struct PalAPI {
         try await post(ScrapeTestResp.self, .video, "/api/scrape-test", [:], timeout: 40)
     }
 
-    // MARK: - 网盘（lmipan）
+    // MARK: - 网盘（palpan）
 
     func panStatus() async throws -> PanStatus {
         try await get(PanStatus.self, .pan, "/api/status")
@@ -557,7 +557,7 @@ struct PalAPI {
         return try await post(PanStarted.self, .pan, "/api/download", ["items": items])
     }
 
-    // MARK: - 网盘配置（lmipan，与网页端「凭证 → 扫码 → 浏览」三步同一组接口）
+    // MARK: - 网盘配置（palpan，与网页端「凭证 → 扫码 → 浏览」三步同一组接口）
 
     func panSaveConfig(id: String, secret: String) async throws -> PanConfigSaved {
         try await post(PanConfigSaved.self, .pan, "/api/config",
@@ -582,7 +582,7 @@ struct PalAPI {
         try await post(PanMsg.self, .pan, "/api/auth/logout", [:])
     }
 
-    // MARK: - Docker（udocker 兼容引擎，走 lmiweb 80 端口）
+    // MARK: - Docker（udocker 兼容引擎，走 palweb 80 端口）
 
     func dockerStatus() async throws -> DockerStatus {
         try await get(DockerStatus.self, .web, "/api/docker/status")
@@ -711,7 +711,7 @@ struct PalAPI {
         return r.messages ?? []
     }
 
-    // MARK: - AI 助手（lmiweb :80）
+    // MARK: - AI 助手（palweb :80）
 
     func aiStatus() async throws -> AIStatus {
         try await get(AIStatus.self, .web, "/api/ai/status")

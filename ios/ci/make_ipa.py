@@ -8,7 +8,7 @@
 
 用法：
     python ios/ci/make_ipa.py --token ghp_xxxxxxxx
-    GITHUB_TOKEN=ghp_xxx python ios/ci/make_ipa.py --repo me/lmi-nas-ios
+    GITHUB_TOKEN=ghp_xxx python ios/ci/make_ipa.py --repo me/pal-nas-ios
 
 Token 权限：classic PAT 勾 repo + workflow；fine-grained 需要
 Contents(RW) + Actions(RW) + Workflows(RW)。
@@ -39,7 +39,7 @@ WORKFLOW_PATH = ".github/workflows/" + WORKFLOW_REL
 WORKFLOW_NAME = "iOS IPA"
 ARTIFACT = "PalNas-unsigned-ipa"
 IPA_NAME = "PalNas-unsigned.ipa"
-DEFAULT_REPO = "lmi-nas-ios"
+DEFAULT_REPO = "pal-nas-ios"
 
 
 # ---------------------------------------------------------------- 基础工具
@@ -85,7 +85,7 @@ def api(method: str, path: str, token: str, body=None, raw: bool = False):
         "Authorization": "Bearer " + token,
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
-        "User-Agent": "lmi-make-ipa",
+        "User-Agent": "pal-make-ipa",
     }
     if body is not None:
         data = json.dumps(body).encode()
@@ -111,7 +111,7 @@ def download(url: str, token: str, out: Path) -> None:
     """先带 token 请求拿 302，再不带 token 下载二进制。"""
     req = urllib.request.Request(url, headers={
         "Authorization": "Bearer " + token,
-        "User-Agent": "lmi-make-ipa",
+        "User-Agent": "pal-make-ipa",
         "Accept": "application/vnd.github+json",
     })
     try:
@@ -265,7 +265,7 @@ def main() -> None:
             log("    已创建：%s" % info["html_url"])
 
     step("3/7 组装干净工作树")
-    tmp = Path(tempfile.mkdtemp(prefix="lmi-ios-"))
+    tmp = Path(tempfile.mkdtemp(prefix="pal-ios-"))
     work = tmp / "repo"
     assemble(work)
     count = sum(1 for _ in work.rglob("*") if _.is_file())
@@ -366,7 +366,7 @@ def show_logs(owner: str, repo: str, run_id: int, token: str) -> None:
     except RuntimeError as e:
         warn("取作业列表失败：%s" % e)
     try:
-        tmp = Path(tempfile.mkdtemp(prefix="lmi-log-"))
+        tmp = Path(tempfile.mkdtemp(prefix="pal-log-"))
         z = tmp / "logs.zip"
         download("%s/repos/%s/%s/actions/runs/%s/logs" % (API, owner, repo, run_id),
                  token, z)

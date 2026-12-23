@@ -191,7 +191,7 @@ struct ConnectView: View {
             HStack(spacing: 6) {
                 Image(systemName: "info.circle")
                     .font(.system(size: 11))
-                Text("默认账号 admin / lmi2026，登录后建议在设置里改掉")
+                Text("默认账号 admin / paladmin，登录后建议在设置里改掉")
                     .font(.system(size: 11.5))
             }
             .foregroundColor(Color.palWarn)

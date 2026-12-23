@@ -197,7 +197,7 @@ enum AIStore {
 
 // MARK: - 工具动作清单
 //
-// 这里的列表必须与后端 lmiweb.AI_READ_ACTIONS / AI_WRITE_ACTIONS 一致：
+// 这里的列表必须与后端 palweb.AI_READ_ACTIONS / AI_WRITE_ACTIONS 一致：
 // 前端靠它判断「这段 JSON 是工具请求还是一段普通代码」，也靠它决定要不要人工确认。
 // 对不上时服务端会 400，但界面上不会给出确认按钮，用户只会看到一条报错。
 
@@ -325,7 +325,7 @@ extension AIToolCatalog {
     - services：各服务是否在运行
     - disk：磁盘占用
     - netinfo：WiFi 与 IP
-    - logs：最近日志，args {"name":"lmiweb|album|video|linkdl|parse|ai|wifi"}
+    - logs：最近日志，args {"name":"palweb|album|video|linkdl|parse|ai|wifi"}
     - files：列出 /home/data 下某个目录的直接内容（只看一层），args {"path":"files"}
     - file_tree：看目录树，args {"path":"","depth":2}
     - file_read：读文本文件，args {"path":"files/a.txt","lines":200}
@@ -333,7 +333,7 @@ extension AIToolCatalog {
     - file_mkdir（写）：新建目录，args {"path":"files/newdir"}
     - file_rename（写）：改名或移动，args {"path":"files/a.txt","to":"files/b.txt"}
     - file_delete（危险，默认关闭）：删除，删非空目录要 {"path":"files/dir","recursive":true}
-    - restart_service（写）：args {"name":"lmiweb|album|video|linkdl|parse|ai"}
+    - restart_service（写）：args {"name":"palweb|album|video|linkdl|parse|ai"}
     - switch_model（写）：args {"id":"qwen3-4b|qwen3-8b|qwen2.5-7b|deepseek-r1-7b"}
     - reboot（写，默认关闭）：重启设备，args {}
     - docker_status / docker_images / docker_containers：只读
@@ -342,7 +342,7 @@ extension AIToolCatalog {
     - docker_stop（写）：args {"name":"my-nginx"}
     - docker_remove / docker_rmi（危险，默认关闭）：删除容器 / 镜像
     常用镜像：nginx:alpine、redis:7-alpine、mysql:8、postgres:16-alpine、青龙 whyour/qinglong:latest、Alist xhofe/alist:latest、qBittorrent linuxserver/qbittorrent:latest、Jellyfin jellyfin/jellyfin:latest。不确定就先问用户，不要编造。
-    文件沙箱：只能访问 /home/data（就是 home 分区里的用户数据目录），.ai、.udocker、.lmidocker 受保护。所有路径都相对 /home/data：看 files 目录写 {"path":"files"}，看最顶层才写 {"path":""}。
+    文件沙箱：只能访问 /home/data（就是 home 分区里的用户数据目录），.ai、.udocker、.paldocker 受保护。所有路径都相对 /home/data：看 files 目录写 {"path":"files"}，看最顶层才写 {"path":""}。
     规则：不要编造执行结果；只读动作由系统自动执行并把结果回填给你；写操作必须用户确认；action 只能从上表里选，不能自己发明（例如 model_info 不存在）；问「你是什么模型」直接用系统提示里的事实回答，不要请求动作；若某动作返回「该权限已关闭」，不要重复请求，提示用户去「权限」里打开；除上述动作外你没有其它权限，不能执行 shell 命令。
     """
 }

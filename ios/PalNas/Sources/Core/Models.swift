@@ -3,7 +3,7 @@ import Foundation
 // MARK: - 服务器配置
 
 /// 一份连接配置：主机 + 五个服务的端口 + 控制台账号。
-/// 端口默认值跟服务端 /etc/lmi-*.conf 一致，登录后会用 /api/status 里的 ports 覆盖。
+/// 端口默认值跟服务端 /etc/pal-*.conf 一致，登录后会用 /api/status 里的 ports 覆盖。
 struct ServerConfig: Codable, Equatable {
     var host: String
     var port: Int

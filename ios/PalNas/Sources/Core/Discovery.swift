@@ -8,7 +8,7 @@ struct DiscoveredServer: Identifiable, Hashable {
 }
 
 /// 局域网自动发现：跟 Android 端同一套思路——
-/// 取本机 /24 网段，逐 IP 请求免鉴权的 /api/default_cred，能返回 {"ok":...} 的就是 lmiweb。
+/// 取本机 /24 网段，逐 IP 请求免鉴权的 /api/default_cred，能返回 {"ok":...} 的就是 palweb。
 enum Discovery {
 
     static func localIPv4() -> String? {

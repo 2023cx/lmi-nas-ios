@@ -66,7 +66,7 @@ struct AISkillsSheet: View {
                     } header: {
                         Text("共 \(items.count) 份")
                     } footer: {
-                        Text("命中 triggers 关键词时，摘要会自动注入对话；模型要知道细节时会取全文。文件存在 NAS 的系统分区（/usr/local/share/lmi/ai-skills），恢复出厂不会丢。")
+                        Text("命中 triggers 关键词时，摘要会自动注入对话；模型要知道细节时会取全文。文件存在 NAS 的系统分区（/usr/local/share/pal/ai-skills），恢复出厂不会丢。")
                             .font(.system(size: 11.5))
                     }
                 }

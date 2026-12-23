@@ -84,7 +84,7 @@ struct VerifyTarget: Identifiable {
     let host: String
 }
 
-/// 收网页里 `window.webkit.messageHandlers.lmi.postMessage({action:'verify', url, ua, host})`
+/// 收网页里 `window.webkit.messageHandlers.pal.postMessage({action:'verify', url, ua, host})`
 final class VerifyCoordinator: NSObject, ObservableObject, WKScriptMessageHandler {
     @Published var target: VerifyTarget?
     weak var web: WKWebView?
@@ -117,7 +117,7 @@ private struct ParseWeb: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
         let cfg = WKWebViewConfiguration()
         cfg.allowsInlineMediaPlayback = true
-        cfg.userContentController.add(verify, name: "lmi")
+        cfg.userContentController.add(verify, name: "pal")
         let w = WKWebView(frame: .zero, configuration: cfg)
         w.isOpaque = false
         w.backgroundColor = .clear

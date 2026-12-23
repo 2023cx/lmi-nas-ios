@@ -46,7 +46,7 @@ def api(path, token, method="GET", body=None, accept="application/vnd.github+jso
     req.add_header("Authorization", "Bearer " + token)
     req.add_header("Accept", accept)
     req.add_header("X-GitHub-Api-Version", "2022-11-28")
-    req.add_header("User-Agent", "lmi-ipa-builder")
+    req.add_header("User-Agent", "pal-ipa-builder")
     data = None
     if body is not None:
         data = json.dumps(body).encode()
@@ -187,7 +187,7 @@ def download_artifact(pat, owner, name, run_id):
     req = urllib.request.Request(API + "/repos/%s/%s/actions/artifacts/%s/zip" % (owner, name, art["id"]))
     req.add_header("Authorization", "Bearer " + pat)
     req.add_header("Accept", "application/vnd.github+json")
-    req.add_header("User-Agent", "lmi-ipa-builder")
+    req.add_header("User-Agent", "pal-ipa-builder")
     print("· 下载中…")
     with urllib.request.urlopen(req, timeout=600) as r, open(zip_path, "wb") as f:
         while True:

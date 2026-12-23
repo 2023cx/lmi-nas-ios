@@ -5,7 +5,7 @@ import UIKit
 //
 // 功能与 Web 端对齐：流式对话、多会话、模型切换与下载、工具卡片（只读自动 / 写操作确认）、
 // 权限开关、参数、导出、重新生成、停止生成。
-// 服务端接口全部是 lmiweb :80 上的 /api/ai/*，鉴权沿用 Basic(server.token)。
+// 服务端接口全部是 palweb :80 上的 /api/ai/*，鉴权沿用 Basic(server.token)。
 
 struct AIView: View {
     @EnvironmentObject var app: AppState
@@ -169,7 +169,7 @@ struct AIView: View {
 
     private var statusText: String {
         guard let s = status else { return "正在连接推理服务…" }
-        if s.installed == false { return "未安装：终端执行 lmi-ai.sh install" }
+        if s.installed == false { return "未安装：终端执行 pal-ai.sh install" }
         if s.ready == true {
             var bits = ["已就绪"]
             if let t = s.threads { bits.append("\(t) 线程") }
