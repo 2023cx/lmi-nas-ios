@@ -26,7 +26,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 API = "https://api.github.com"
 WF = "ios-ipa.yml"
-ARTIFACT = "LMINAS-unsigned-ipa"
+ARTIFACT = "PalNas-unsigned-ipa"
 
 
 def die(msg):
@@ -182,7 +182,7 @@ def download_artifact(pat, owner, name, run_id):
 
     out_dir = ROOT / "ios" / "build"
     out_dir.mkdir(parents=True, exist_ok=True)
-    zip_path = out_dir / "LMINAS-unsigned-ipa.zip"
+    zip_path = out_dir / "PalNas-unsigned-ipa.zip"
 
     req = urllib.request.Request(API + "/repos/%s/%s/actions/artifacts/%s/zip" % (owner, name, art["id"]))
     req.add_header("Authorization", "Bearer " + pat)

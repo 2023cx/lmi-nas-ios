@@ -43,12 +43,12 @@ jobs:
           set -o pipefail
           set +e
           xcodebuild \
-            -project LMINAS.xcodeproj \
-            -scheme LMINAS \
+            -project PalNas.xcodeproj \
+            -scheme PalNas \
             -configuration Release \
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
-            -archivePath build/LMINAS.xcarchive \
+            -archivePath build/PalNas.xcarchive \
             archive \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
@@ -67,28 +67,28 @@ jobs:
         working-directory: ios
         run: |
           set -e
-          APP_DIR="build/LMINAS.xcarchive/Products/Applications"
+          APP_DIR="build/PalNas.xcarchive/Products/Applications"
           APP=$(find "$APP_DIR" -maxdepth 1 -name "*.app" | head -1)
           if [ -z "$APP" ]; then
             echo "没找到 .app，归档目录："
-            ls -R build/LMINAS.xcarchive/Products || true
+            ls -R build/PalNas.xcarchive/Products || true
             exit 1
           fi
           echo "app = $APP"
-          rm -rf build/Payload build/LMINAS-unsigned.ipa
+          rm -rf build/Payload build/PalNas-unsigned.ipa
           mkdir -p build/Payload
           cp -R "$APP" build/Payload/
           codesign --force --deep --sign - "build/Payload/$(basename "$APP")" || \
             echo "adhoc 签名失败，继续打包（签名工具会重签）"
           cd build
-          zip -qry LMINAS-unsigned.ipa Payload
-          unzip -l LMINAS-unsigned.ipa | head -12
-          ls -lh LMINAS-unsigned.ipa
-          echo "SHA256: $(shasum -a 256 LMINAS-unsigned.ipa | awk '{print $1}')"
+          zip -qry PalNas-unsigned.ipa Payload
+          unzip -l PalNas-unsigned.ipa | head -12
+          ls -lh PalNas-unsigned.ipa
+          echo "SHA256: $(shasum -a 256 PalNas-unsigned.ipa | awk '{print $1}')"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: LMINAS-unsigned-ipa
-          path: ios/build/LMINAS-unsigned.ipa
+          name: PalNas-unsigned-ipa
+          path: ios/build/PalNas-unsigned.ipa
           retention-days: 30

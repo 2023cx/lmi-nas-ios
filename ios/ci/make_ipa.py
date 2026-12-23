@@ -37,8 +37,8 @@ IOS = ROOT / "ios"
 WORKFLOW_REL = "ios-ipa.yml"
 WORKFLOW_PATH = ".github/workflows/" + WORKFLOW_REL
 WORKFLOW_NAME = "iOS IPA"
-ARTIFACT = "LMINAS-unsigned-ipa"
-IPA_NAME = "LMINAS-unsigned.ipa"
+ARTIFACT = "PalNas-unsigned-ipa"
+IPA_NAME = "PalNas-unsigned.ipa"
 DEFAULT_REPO = "lmi-nas-ios"
 
 
@@ -191,7 +191,7 @@ def check(rel: Path) -> None:
 
 
 def parse_args():
-    ap = argparse.ArgumentParser(description="用 GitHub Actions 编译 LMINAS 并取回 IPA")
+    ap = argparse.ArgumentParser(description="用 GitHub Actions 编译 PalNas 并取回 IPA")
     ap.add_argument("--token", default=os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN"),
                     help="GitHub PAT（也可用环境变量 GITHUB_TOKEN）")
     ap.add_argument("--repo", default="", help="复用已有仓库 owner/name；不填则新建 " + DEFAULT_REPO)

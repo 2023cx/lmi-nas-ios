@@ -18,12 +18,12 @@ xcodegen generate
 
 echo "==> 归档（不签名）"
 xcodebuild \
-    -project LMINAS.xcodeproj \
-    -scheme LMINAS \
+    -project PalNas.xcodeproj \
+    -scheme PalNas \
     -configuration Release \
     -sdk iphoneos \
     -destination 'generic/platform=iOS' \
-    -archivePath build/LMINAS.xcarchive \
+    -archivePath build/PalNas.xcarchive \
     archive \
     CODE_SIGNING_ALLOWED=NO \
     CODE_SIGNING_REQUIRED=NO \
@@ -32,19 +32,19 @@ xcodebuild \
     | tail -25
 
 echo "==> 打包 IPA"
-APP="build/LMINAS.xcarchive/Products/Applications/LMINAS.app"
+APP="build/PalNas.xcarchive/Products/Applications/PalNas.app"
 if [ ! -d "$APP" ]; then
-    echo "没找到 LMINAS.app，归档产物："
-    ls -R build/LMINAS.xcarchive/Products || true
+    echo "没找到 PalNas.app，归档产物："
+    ls -R build/PalNas.xcarchive/Products || true
     exit 1
 fi
-rm -rf build/Payload build/LMINAS-unsigned.ipa
+rm -rf build/Payload build/PalNas-unsigned.ipa
 mkdir -p build/Payload
 cp -R "$APP" build/Payload/
-codesign --force --deep --sign - build/Payload/LMINAS.app || \
+codesign --force --deep --sign - build/Payload/PalNas.app || \
     echo "adhoc 签名失败，继续打包（Sideloadly / AltStore 会重新签）"
-(cd build && zip -qry LMINAS-unsigned.ipa Payload)
+(cd build && zip -qry PalNas-unsigned.ipa Payload)
 
-ls -lh build/LMINAS-unsigned.ipa
-shasum -a 256 build/LMINAS-unsigned.ipa
-echo "完成：ios/build/LMINAS-unsigned.ipa"
+ls -lh build/PalNas-unsigned.ipa
+shasum -a 256 build/PalNas-unsigned.ipa
+echo "完成：ios/build/PalNas-unsigned.ipa"

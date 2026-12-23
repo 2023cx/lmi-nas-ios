@@ -113,6 +113,6 @@ def write_png(path, rows):
 
 if __name__ == "__main__":
     out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(
-        os.path.dirname(__file__), "..", "LMINAS", "Resources",
+        os.path.dirname(__file__), "..", "PalNas", "Resources",
         "Assets.xcassets", "AppIcon.appiconset", "icon-1024.png")
     write_png(os.path.abspath(out), build())

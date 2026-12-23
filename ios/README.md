@@ -10,8 +10,8 @@ ios/
 ├── tools/gen_icon.py        # 程序化生成 1024 图标（无 alpha，37 行绘图逻辑）
 ├── Config/
 │   ├── Info.plist           # 局域网权限 / ATS / 后台音频
-│   └── LMINAS.entitlements  # 空权限，给免费自签留最大兼容
-└── LMINAS/
+│   └── PalNas.entitlements  # 空权限，给免费自签留最大兼容
+└── PalNas/
     ├── Sources/
     │   ├── App.swift            # 入口 + TabView
     │   ├── Core/                # 配置、Keychain、API、局域网发现、图片缓存
@@ -35,7 +35,7 @@ python ios/ci/make_ipa.py --token ghp_xxxxxxxx
 
 它会自动完成整条链路：组装干净工作树（27 个文件 / 156 KB，避开 1.3G 的设备备份目录）
 → 新建私有仓库 `<你的账号>/lmi-nas-ios` → 推送 → 等 GitHub 的 macOS 机器编译
-→ 把 `LMINAS-unsigned.ipa` 下载到 `ios/build/`，并打印大小和 SHA256。
+→ 把 `PalNas-unsigned.ipa` 下载到 `ios/build/`，并打印大小和 SHA256。
 
 编译失败时会自己下载 Actions 日志，把 `error:` 行和失败步骤打出来，不用去网页翻。
 
@@ -75,7 +75,7 @@ git push -u origin main
 
 1. 把仓库推到自己的 GitHub（私有库也行）。
 2. Actions 里手动跑一次 `iOS IPA`，或者往 `ios/**` 推一次提交自动触发。
-3. 跑完在 Artifacts 下载 `LMINAS-unsigned-ipa`，解压得到 `LMINAS-unsigned.ipa`。
+3. 跑完在 Artifacts 下载 `PalNas-unsigned-ipa`，解压得到 `PalNas-unsigned.ipa`。
 
 runner 是 `macos-latest`（Xcode 版本随镜像走）。产物是**未签名** IPA，里面已经是
 ad-hoc 签名的 arm64 包，签名工具可以直接重签。
@@ -92,13 +92,13 @@ cd ios
 
 ```bash
 xcodegen generate
-xcodebuild -project LMINAS.xcodeproj -scheme LMINAS \
+xcodebuild -project PalNas.xcodeproj -scheme PalNas \
   -configuration Release -sdk iphoneos \
   -destination 'generic/platform=iOS' \
-  -archivePath build/LMINAS.xcarchive archive \
+  -archivePath build/PalNas.xcarchive archive \
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
-mkdir -p build/Payload && cp -R build/LMINAS.xcarchive/Products/Applications/LMINAS.app build/Payload/
-cd build && zip -qry LMINAS-unsigned.ipa Payload
+mkdir -p build/Payload && cp -R build/PalNas.xcarchive/Products/Applications/PalNas.app build/Payload/
+cd build && zip -qry PalNas-unsigned.ipa Payload
 ```
 
 有付费开发者账号的话，把最后两步换成 Xcode 的 `Product > Archive > Distribute App`（Ad Hoc）更省事。
@@ -106,7 +106,7 @@ cd build && zip -qry LMINAS-unsigned.ipa Payload
 ## 相册自动备份（iOS 端）
 
 - 入口：**相册页右上角**的上传图标，或 设置 → 相册自动备份。
-- 引擎：`LmiBackup`（PhotoKit）。本地用 `localIdentifier|宽x高|修改时间` 记已备份，
+- 引擎：`PalBackup`（PhotoKit）。本地用 `localIdentifier|宽x高|修改时间` 记已备份，
   新照片按 20 张一批取原图算 SHA1 → `/api/backup/check` 判重 → 只传缺的，并带 `X-Sha1` 让服务端二次去重。
 - 后台：注册 `BGProcessingTask`（6 小时一次，`requiresNetworkConnectivity`）。
   系统调度不保证准时，所以 App 每次启动还会补跑一次增量。
@@ -116,7 +116,7 @@ cd build && zip -qry LMINAS-unsigned.ipa Payload
 
 ## 签名安装（免费 Apple ID）
 
-产物 `ios/build/LMINAS-unsigned.ipa` 是未签名包，任何签名工具都能直接重签。
+产物 `ios/build/PalNas-unsigned.ipa` 是未签名包，任何签名工具都能直接重签。
 
 拿到 IPA 后，Windows 上可以任选一个：
 
@@ -193,5 +193,7 @@ App 只做客户端，服务端保持原样即可，但注意：
 
 ## 版本
 
-- 客户端 1.0.3（build 4），最低 iOS 16.0，支持 iPhone 与 iPad
-- 与 NAS 端 `VERSION=1.0.0` 对应；1.0.1 加设置页「系统更新」，1.0.2 加 AI 联网搜索 / 抓网页，1.0.3 修「模型自称无法联网」+ 时间注入
+- 客户端 **1.0.9（build 10）**，最低 iOS 16.0，支持 iPhone 与 iPad
+- 显示名**掌纳思**，包名 `com.palnas.app`（旧包 `com.lmi.nas.ios`，Keychain 读不到会自动回退旧 service，免重输密码）
+- 1.0.1 设置页「系统更新」｜1.0.2 AI 联网搜索 / 抓网页｜1.0.5 修 `output` 为对象时的解析崩溃｜
+  1.0.7 工具结果改内部回灌（不再冒充用户消息）｜1.0.8 技能入口（查看 / 编辑 / 导入 / 删除）｜1.0.9 品牌改名

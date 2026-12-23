@@ -1,6 +1,6 @@
-name: LMINAS
+name: PalNas
 options:
-  bundleIdPrefix: com.lmi
+  bundleIdPrefix: com.palnas
   deploymentTarget:
     iOS: "16.0"
   createIntermediateGroups: true
@@ -10,8 +10,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.9"
-    MARKETING_VERSION: "1.0.9"
-    CURRENT_PROJECT_VERSION: "10"
+    MARKETING_VERSION: "1.0.10"
+    CURRENT_PROJECT_VERSION: "11"
     IPHONEOS_DEPLOYMENT_TARGET: "16.0"
     ENABLE_USER_SCRIPT_SANDBOXING: NO
     SWIFT_STRICT_CONCURRENCY: minimal
@@ -22,20 +22,20 @@ packages:
     branch: master
 
 targets:
-  LMINAS:
+  PalNas:
     type: application
     platform: iOS
     sources:
-      - path: LMINAS
+      - path: PalNas
     dependencies:
       - package: VLCKit
         product: VLCKit
     settings:
       base:
         INFOPLIST_FILE: Config/Info.plist
-        CODE_SIGN_ENTITLEMENTS: Config/LMINAS.entitlements
+        CODE_SIGN_ENTITLEMENTS: Config/PalNas.entitlements
         PRODUCT_BUNDLE_IDENTIFIER: com.palnas.app
-        PRODUCT_NAME: LMINAS
+        PRODUCT_NAME: PalNas
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
@@ -43,10 +43,10 @@ targets:
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: ""
 schemes:
-  LMINAS:
+  PalNas:
     build:
       targets:
-        LMINAS: all
+        PalNas: all
     run:
       config: Debug
     archive:
