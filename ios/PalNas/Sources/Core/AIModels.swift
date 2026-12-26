@@ -48,6 +48,43 @@ struct AIStatus: Decodable {
     var currentName: String { activeModel?.name ?? model ?? active ?? "本机模型" }
 }
 
+// MARK: - 本机 AI 画图（stable-diffusion.cpp / pal-sd.sh，:8902）
+
+struct AIImgJob: Decodable, Identifiable {
+    var id: String
+    var status: String
+    var stage: String?
+    var prompt: String?
+    var steps: Int?
+    var width: Int?
+    var height: Int?
+    var created: Double?
+    var path: String?
+    var url: String?
+    var err: String?
+    var ms: Int?
+}
+
+struct AIImgStatus: Decodable {
+    var ok: Bool?
+    var engine: Bool?
+    var running: Bool?
+    var ready: Bool?
+    var port: Int?
+    var threads: Int?
+    var active: String?
+    var model: String?
+    var model_bytes: Int64?
+    var installed: Bool?
+    var downloads: [String: AIDownloadInfo]?
+    var install: [String: AIInstallInfo]?
+    var out_dir: String?
+    var models: [AIModelEntry]?
+    var jobs: [AIImgJob]?
+
+    var doneJobs: [AIImgJob] { (jobs ?? []).filter { $0.status == "done" && $0.url != nil } }
+}
+
 struct AIPermDef: Decodable, Identifiable {
     var key: String
     var label: String

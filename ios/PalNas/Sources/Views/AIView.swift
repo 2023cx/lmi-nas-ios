@@ -36,6 +36,7 @@ struct AIView: View {
     @State private var showParams = false
     @State private var showSkills = false
     @State private var showSessions = false
+    @State private var showImage = false
 
     @State private var chatTask: Task<Void, Never>?
     @State private var pollTask: Task<Void, Never>?
@@ -106,6 +107,9 @@ struct AIView: View {
                 AISessionsSheet(sessions: $sessions, currentID: Binding(
                     get: { currentID ?? sessions.first?.id ?? UUID() },
                     set: { currentID = $0 }), streaming: streaming)
+            }
+            .sheet(isPresented: $showImage) {
+                AIImageSheet().environmentObject(app)
             }
             .alert("确认执行", isPresented: Binding(
                 get: { pendingWrite != nil },
@@ -416,6 +420,7 @@ struct AIView: View {
             Button { showParams = true } label: { Label("参数设置", systemImage: "slider.horizontal.3") }
             Button { showPerms = true } label: { Label("权限管理", systemImage: "lock.shield") }
             Button { showSkills = true } label: { Label("技能", systemImage: "book") }
+            Button { showImage = true } label: { Label("AI 画图", systemImage: "photo") }
             Divider()
             ShareLink(item: exportText) {
                 Label("导出对话", systemImage: "square.and.arrow.up")

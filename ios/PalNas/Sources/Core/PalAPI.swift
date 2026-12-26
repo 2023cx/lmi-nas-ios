@@ -795,6 +795,36 @@ struct PalAPI {
         try await post(SimpleOK.self, .web, "/api/ai/service", ["action": action], timeout: 40)
     }
 
+    // MARK: - 本机 AI 画图（pal-sd.sh :8902）
+
+    func imgStatus() async throws -> AIImgStatus {
+        try await get(AIImgStatus.self, .web, "/api/ai/img/status")
+    }
+
+    func imgJob(_ id: String) async throws -> AIImgJob {
+        try await get(AIImgJob.self, .web, "/api/ai/img/job", ["id": id])
+    }
+
+    func imgService(_ action: String) async throws -> AIInstallResp {
+        try await post(AIInstallResp.self, .web, "/api/ai/img/service", ["action": action], timeout: 40)
+    }
+
+    func imgInstall(_ id: String) async throws -> AIInstallResp {
+        try await post(AIInstallResp.self, .web, "/api/ai/img/install", ["id": id], timeout: 60)
+    }
+
+    func imgGen(prompt: String, steps: Int, width: Int, height: Int) async throws -> AIImgJob {
+        try await post(AIImgJob.self, .web, "/api/ai/img/gen",
+                       ["prompt": prompt, "steps": steps, "width": width, "height": height],
+                       timeout: 30)
+    }
+
+    /// 后端返回的是 "/api/download?path=...&inline=1"，直接拼成可加载的图片直链
+    func imgURL(_ raw: String?) -> URL? {
+        guard let raw, !raw.isEmpty else { return nil }
+        return url(.web, raw, auth: false)
+    }
+
     func aiInstall(_ id: String) async throws -> AIInstallResp {
         try await post(AIInstallResp.self, .web, "/api/ai/install", ["id": id], timeout: 60)
     }
