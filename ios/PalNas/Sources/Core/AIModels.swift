@@ -55,6 +55,7 @@ struct AIImgJob: Decodable, Identifiable {
     var status: String
     var stage: String?
     var prompt: String?
+    var prompt_en: String?
     var steps: Int?
     var width: Int?
     var height: Int?

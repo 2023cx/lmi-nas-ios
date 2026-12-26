@@ -18,6 +18,7 @@ struct AIImageSheet: View {
     @State private var busy = false
     @State private var svcBusy = false
     @State private var progress = ""
+    @State private var promptUsed = ""
     @State private var preview: UIImage?
     @State private var history: [String] = []
     @State private var toast: String?
@@ -40,6 +41,12 @@ struct AIImageSheet: View {
                             .font(.system(size: 12, weight: .medium))
                             .foregroundColor(.palBlue)
                             .frame(maxWidth: .infinity, alignment: .leading)
+                        if !promptUsed.isEmpty {
+                            Text("实际英文提示词：\(promptUsed)")
+                                .font(.system(size: 10.5))
+                                .foregroundColor(.palMuted)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
                     }
                     previewCard
                     if !history.isEmpty { historyCard }
@@ -369,6 +376,7 @@ struct AIImageSheet: View {
         guard !text.isEmpty, !busy else { return }
         busy = true
         progress = "已提交，等待生成…"
+        promptUsed = ""
         let st = steps, wh = size
         Task { @MainActor in
             do {
@@ -380,6 +388,7 @@ struct AIImageSheet: View {
                     progress = j.stage ?? j.status
                     if j.status == "done", let u = j.url {
                         progress = "完成 · 耗时 \(max(0, (j.ms ?? 0) / 1000)) 秒"
+                        promptUsed = j.prompt_en ?? ""
                         if !history.contains(u) {
                             history.insert(u, at: 0)
                             if history.count > 8 { history.removeLast() }
