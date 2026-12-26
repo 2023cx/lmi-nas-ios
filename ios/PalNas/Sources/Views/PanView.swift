@@ -7,6 +7,7 @@ struct PanView: View {
     @State private var path = "/"
     @State private var files: [PanFile] = []
     @State private var loading = false
+    @State private var didLoad = false
     @State private var error: String?
     @State private var query = ""
     @State private var searching = false
@@ -28,29 +29,18 @@ struct PanView: View {
                         pathBar
                     }
 
-                    if let error {
-                        HStack(spacing: 8) {
-                            Image(systemName: "exclamationmark.circle.fill")
-                                .foregroundColor(Color.palBad)
-                            Text(error)
-                                .font(.system(size: 12.5))
-                                .foregroundColor(Color.palBad)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Spacer(minLength: 0)
-                        }
-                        .padding(12)
-                        .background(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill(Color.palBad.opacity(0.08))
-                        )
+                    if let error, status != nil {
+                        errorBanner(error)
                     }
 
-                    if loading && files.isEmpty {
-                        ProgressView("读取网盘目录…").padding(.top, 40)
-                    } else if loggedIn && files.isEmpty {
-                        EmptyHint(icon: "cloud", text: searching ? "没搜到文件" : "这个目录是空的")
-                    } else {
-                        fileList
+                    if loggedIn {
+                        if loading && files.isEmpty {
+                            ProgressView("读取网盘目录…").padding(.top, 40)
+                        } else if files.isEmpty {
+                            EmptyHint(icon: "cloud", text: searching ? "没搜到文件" : "这个目录是空的")
+                        } else {
+                            fileList
+                        }
                     }
                 }
                 .padding(.horizontal, 14)
@@ -108,15 +98,82 @@ struct PanView: View {
         }
     }
 
-    /// 没登录时整张卡片变成「去配置」的引导；登录后显示账号和下载目录
+    /// 只有成功读到网盘状态后，才区分「未配置 / 未登录 / 已登录」；
+    /// 读不到状态（NAS 或网盘服务不可达）时单独显示连接失败卡片，不能误报成「还没配置」。
+    @ViewBuilder
     private var statusCard: some View {
-        Group {
+        if let s = status {
             if loggedIn {
                 accountCard
             } else {
-                setupCard
+                setupCard(s)
+            }
+        } else if loading || !didLoad {
+            loadingCard
+        } else {
+            connectionCard(error ?? "请确认手机已连上 NAS 所在网络，并确认网盘服务正在运行。")
+        }
+    }
+
+    private var loadingCard: some View {
+        HStack(spacing: 10) {
+            ProgressView()
+            Text("正在读取百度网盘状态…")
+                .font(.system(size: 13))
+                .foregroundColor(Color.palMuted)
+            Spacer(minLength: 0)
+        }
+        .cardBackground(padding: 14)
+    }
+
+    private func connectionCard(_ message: String) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                ZStack {
+                    Circle()
+                        .fill(Color.palBad.opacity(0.12))
+                        .frame(width: 36, height: 36)
+                    Image(systemName: "wifi.exclamationmark")
+                        .font(.system(size: 15))
+                        .foregroundColor(Color.palBad)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("连不上 NAS 上的网盘服务")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundColor(Color.palText)
+                    Text("这不是百度网盘账号的问题，请确认 NAS 已开机、手机和 NAS 在同一网络，且网盘服务（端口 8084）正在运行。")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(Color.palMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            Text(message)
+                .font(.system(size: 12))
+                .foregroundColor(Color.palBad)
+                .fixedSize(horizontal: false, vertical: true)
+            PillButton(title: "重试", primary: true) {
+                Task { await load() }
             }
         }
+        .cardBackground(padding: 14)
+    }
+
+    private func errorBanner(_ message: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.circle.fill")
+                .foregroundColor(Color.palBad)
+            Text(message)
+                .font(.system(size: 12.5))
+                .foregroundColor(Color.palBad)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.palBad.opacity(0.08))
+        )
     }
 
     private var accountCard: some View {
@@ -154,7 +211,7 @@ struct PanView: View {
         .cardBackground(padding: 14)
     }
 
-    private var setupCard: some View {
+    private func setupCard(_ s: PanStatus) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
                 ZStack {
@@ -166,10 +223,10 @@ struct PanView: View {
                         .foregroundColor(Color.palWarn)
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(status?.configured == true ? "百度网盘需要登录" : "百度网盘还没有配置")
+                    Text(s.configured == true ? "百度网盘需要登录" : "百度网盘还没有配置")
                         .font(.system(size: 14, weight: .medium))
                         .foregroundColor(Color.palText)
-                    Text(status?.configured == true
+                    Text(s.configured == true
                          ? "应用凭证已保存，扫码登录后就能浏览和下载"
                          : "先填写百度开放平台的应用凭证，再扫码登录")
                         .font(.system(size: 11.5))
@@ -178,7 +235,7 @@ struct PanView: View {
                 }
                 Spacer(minLength: 0)
             }
-            PillButton(title: status?.configured == true ? "扫码登录" : "开始配置", primary: true) {
+            PillButton(title: s.configured == true ? "扫码登录" : "开始配置", primary: true) {
                 showSetup = true
             }
         }
@@ -267,25 +324,39 @@ struct PanView: View {
     // MARK: - 数据
 
     private func load() async {
-        guard let api = app.api else { return }
+        guard let api = app.api else {
+            status = nil
+            error = "还没有连接 NAS，请先在设置里配置服务器。"
+            didLoad = true
+            return
+        }
         loading = true
         do {
-            async let s = api.panStatus()
-            async let l = api.panList(path)
-            status = try await s
-            // 没登录就不去拉目录了（服务端会报「未登录百度网盘」）
-            if status?.logged_in == true && status?.token_valid == true {
-                let list = try await l
-                files = list.files ?? []
+            // 必须先读状态，确认已登录后再拉目录；未配置/未登录时发 /api/list 会返回错误，
+            // 之前并发请求会把「未登录」误显示成页面底部的红色报错。
+            let s = try await api.panStatus()
+            status = s
+            error = nil
+            if s.logged_in == true && s.token_valid == true {
+                do {
+                    let list = try await api.panList(path)
+                    files = list.files ?? []
+                } catch {
+                    files = []
+                    self.error = error.localizedDescription
+                }
             } else {
                 files = []
+                searching = false
+                query = ""
             }
-            searching = false
-            error = nil
         } catch {
+            // 状态没读到时保留 status=nil，由页面顶部的「连不上网盘服务」卡片说明原因，
+            // 不再同时显示误导性的「百度网盘还没有配置」和底部红条。
             self.error = error.localizedDescription
         }
         loading = false
+        didLoad = true
     }
 
     private func go(_ p: String) async {
@@ -295,10 +366,12 @@ struct PanView: View {
     }
 
     private func search() async {
-        guard let api = app.api, !query.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        guard loggedIn, let api = app.api else { return }
+        let key = query.trimmingCharacters(in: .whitespaces)
+        guard !key.isEmpty else { return }
         loading = true
         do {
-            let r = try await api.panSearch(query)
+            let r = try await api.panSearch(key)
             files = r.files ?? []
             searching = true
             error = nil
