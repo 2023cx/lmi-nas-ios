@@ -10,6 +10,11 @@ struct AIModelSheet: View {
     let onSwitch: (String) -> Void
     let onDownload: (String) -> Void
 
+    @State private var imgStatus: AIImgStatus?
+    @State private var imgError: String?
+    @State private var showImage = false
+    @State private var imgPollTask: Task<Void, Never>?
+
     var body: some View {
         NavigationStack {
             List {
@@ -17,8 +22,26 @@ struct AIModelSheet: View {
                     ForEach(status?.modelList ?? []) { m in
                         row(m)
                     }
+                    ForEach(imgStatus?.models ?? []) { m in
+                        imageRow(m)
+                    }
+                    if imgStatus == nil {
+                        HStack(spacing: 8) {
+                            ProgressView().scaleEffect(0.75)
+                            Text("正在检查图像模型…")
+                                .font(.system(size: 12))
+                                .foregroundColor(.palMuted)
+                        }
+                    }
                 } footer: {
-                    Text("同一时间只跑一个模型。切换需要重新加载，通常 8–60 秒；磁盘吃紧时先删掉不再用的权重。")
+                    Text("对话模型和图像模型都在这里。同一时间只跑一个对话模型；切换图像模型会进入 AI 画图并自动启动图像引擎。")
+                }
+                if let imgError {
+                    Section {
+                        Text(imgError)
+                            .font(.system(size: 12))
+                            .foregroundColor(.palBad)
+                    }
                 }
             }
             .navigationTitle("模型")
@@ -30,6 +53,11 @@ struct AIModelSheet: View {
                     Button("完成") { dismiss() }
                 }
             }
+            .sheet(isPresented: $showImage) {
+                AIImageSheet(autoStart: true).environmentObject(app)
+            }
+            .task { await loadImages() }
+            .onDisappear { imgPollTask?.cancel() }
         }
     }
 
@@ -75,7 +103,7 @@ struct AIModelSheet: View {
     @ViewBuilder
     private func trailing(_ m: AIModelEntry, dl: AIDownloadInfo?, job: AIInstallInfo?) -> some View {
         if m.installed {
-            if m.active {
+            if m.active && imgStatus?.running != true && imgStatus?.ready != true {
                 Text("使用中")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundColor(.palOk)
@@ -96,6 +124,114 @@ struct AIModelSheet: View {
                 .font(.system(size: 12.5, weight: .medium))
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+        }
+    }
+
+    // MARK: 图像模型（与对话模型同列，下载 / 切换到一个入口）
+
+    @ViewBuilder
+    private func imageRow(_ m: AIModelEntry) -> some View {
+        let dl = imgStatus?.downloads?[m.id]
+        let job = imgStatus?.install?[m.id]
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(m.name)
+                            .font(.system(size: 14.5, weight: .medium))
+                            .foregroundColor(.palText)
+                        Text("生图")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundColor(.purple)
+                            .padding(.horizontal, 5).padding(.vertical, 2)
+                            .background(Color.purple.opacity(0.12), in: Capsule())
+                    }
+                    Text(imageSubtitle(m))
+                        .font(.system(size: 11.5))
+                        .foregroundColor(.palMuted)
+                }
+                Spacer(minLength: 6)
+                imageTrailing(m, dl: dl, job: job)
+            }
+            if let dl, let pct = dl.pct, pct > 0, pct < 100, !m.installed {
+                Bar(value: Double(pct) / 100, tint: .purple).frame(height: 5)
+            }
+        }
+        .padding(.vertical, 3)
+    }
+
+    private func imageSubtitle(_ m: AIModelEntry) -> String {
+        var bits: [String] = []
+        if m.bytes > 0 { bits.append(Fmt.bytes(m.bytes)) }
+        if m.installed {
+            if imgStatus?.ready == true { bits.append("当前在用 · 引擎运行中") }
+            else if imgStatus?.running == true { bits.append("当前在用 · 引擎启动中") }
+            else { bits.append("已下载，引擎未启动") }
+        } else {
+            if let dl = imgStatus?.downloads?[m.id], let pct = dl.pct { bits.append("下载中 \(pct)%") }
+            else if let j = imgStatus?.install?[m.id], j.done == false { bits.append("准备下载…") }
+            else { bits.append("未下载") }
+            if let j = imgStatus?.install?[m.id], j.done == true, j.ok == false {
+                bits.append("上次失败")
+            }
+        }
+        return bits.joined(separator: " · ")
+    }
+
+    @ViewBuilder
+    private func imageTrailing(_ m: AIModelEntry, dl: AIDownloadInfo?, job: AIInstallInfo?) -> some View {
+        if m.installed {
+            Button("切换") { showImage = true }
+                .font(.system(size: 12.5, weight: .medium))
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+        } else if dl != nil || job?.done == false {
+            Text("下载中")
+                .font(.system(size: 12))
+                .foregroundColor(.palMuted)
+        } else {
+            Button(job?.done == true && job?.ok == false ? "重试" : "下载") { downloadImage(m.id) }
+                .font(.system(size: 12.5, weight: .medium))
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+        }
+    }
+
+    @MainActor
+    private func loadImages() async {
+        guard let api = app.api else { return }
+        do {
+            imgStatus = try await api.imgStatus()
+            imgError = nil
+        } catch {
+            imgError = "图像模型状态获取失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func downloadImage(_ id: String) {
+        guard let api = app.api else { return }
+        Task { @MainActor in
+            do {
+                let r = try await api.imgInstall(id)
+                await loadImages()
+                startImagePolling(id: id, seconds: 1800)
+            } catch {
+                imgError = (error as? PalError)?.message ?? error.localizedDescription
+            }
+        }
+    }
+
+    private func startImagePolling(id: String, seconds: Int) {
+        imgPollTask?.cancel()
+        imgPollTask = Task { @MainActor in
+            let deadline = Date().addingTimeInterval(Double(seconds))
+            while Date() < deadline, !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                if Task.isCancelled { return }
+                await loadImages()
+                if let m = imgStatus?.models?.first(where: { $0.id == id }), m.installed { return }
+                if let j = imgStatus?.install?[id], j.done == true { return }
+            }
         }
     }
 }

@@ -7,6 +7,7 @@ struct AISkillDraft: Identifiable {
     var name: String
     var text: String
     var isNew: Bool
+    var resettable: Bool = false
     var note: String = ""
 }
 
@@ -184,6 +185,7 @@ struct AISkillsSheet: View {
                 draft = AISkillDraft(name: r.name ?? it.name,
                                      text: r.text ?? "",
                                      isNew: false,
+                                     resettable: r.resettable ?? false,
                                      note: (r.policy ?? false)
                                         ? "这是系统规则，改它等于改所有对话的行为。段名用 [IDENTITY] / [ACTIONS] / [RULES] / [LIMITS]。"
                                         : "开头保留 name: / title: / triggers: 三行；[BRIEF] 块会自动注入对话，越短越好。")
@@ -275,7 +277,10 @@ private struct AISkillEditor: View {
     @State private var name: String
     @State private var text: String
     @State private var saving = false
+    @State private var resetting = false
+    @State private var confirmReset = false
     @State private var error: String?
+    @State private var notice: String?
 
     init(draft: AISkillDraft, onSaved: @escaping () -> Void) {
         self.draft = draft
@@ -291,6 +296,12 @@ private struct AISkillEditor: View {
                     Text(error)
                         .font(.system(size: 12))
                         .foregroundColor(.palBad)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let notice {
+                    Text(notice)
+                        .font(.system(size: 12))
+                        .foregroundColor(.palOk)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 HStack(spacing: 8) {
@@ -319,17 +330,45 @@ private struct AISkillEditor: View {
             .navigationTitle(draft.isNew ? "新建技能" : "编辑技能")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
+                ToolbarItemGroup(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
+                    if draft.resettable && !draft.isNew {
+                        Button("重置") { confirmReset = true }
+                            .disabled(saving || resetting)
+                    }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    if saving {
+                    if saving || resetting {
                         ProgressView()
                     } else {
                         Button("保存") { Task { await save() } }
                     }
                 }
             }
+            .alert("恢复默认内容？", isPresented: $confirmReset) {
+                Button("取消", role: .cancel) {}
+                Button("重置", role: .destructive) { Task { await reset() } }
+            } message: {
+                Text("当前修改会丢失，恢复为随系统内置的默认内容。")
+            }
+        }
+    }
+
+    @MainActor
+    private func reset() async {
+        let nm = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !nm.isEmpty, let api = app.api else { return }
+        resetting = true
+        defer { resetting = false }
+        do {
+            let r = try await api.aiResetSkill(nm)
+            text = r.text ?? text
+            notice = "已恢复默认内容，下一句对话生效。"
+            error = nil
+            onSaved()
+        } catch {
+            self.error = "重置失败：\(error.localizedDescription)"
+            notice = nil
         }
     }
 

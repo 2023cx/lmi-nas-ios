@@ -1,7 +1,7 @@
 import SwiftUI
 
 private enum OverviewSheet: String, Identifiable {
-    case docker, clash, ai, parse
+    case docker, clash, ai, parse, apps, picker
     var id: String { rawValue }
 }
 
@@ -20,11 +20,15 @@ private extension View {
 
 struct OverviewView: View {
     @EnvironmentObject var app: AppState
+    @Environment(\.openURL) private var openURL
     @Binding var tab: Int
+    @StateObject private var shortcuts = ShortcutStore()
+    @State private var serviceShortcuts: [HomeShortcutItem] = []
     @State private var status: ServerStatus?
     @State private var loading = false
     @State private var error: String?
     @State private var sheet: OverviewSheet?
+    @State private var confirmRemove: HomeShortcutItem?
 
     var body: some View {
         NavigationStack {
@@ -44,6 +48,7 @@ struct OverviewView: View {
                         OverviewHost(status: s, fallback: app.server?.host ?? "NAS", stale: error != nil)
                         resourceCard(s)
                         aiCard
+                        appsCard
                         entryCard
                         serviceCard(s)
                         infoCard(s)
@@ -71,7 +76,30 @@ struct OverviewView: View {
                 case .clash: ClashView().environmentObject(app)
                 case .ai: AIView().environmentObject(app)
                 case .parse: ParseView().environmentObject(app)
+                case .apps: AppCenterView().environmentObject(app)
+                case .picker:
+                    ShortcutPickerView(store: shortcuts, serviceItems: serviceShortcuts) { item in
+                        openShortcut(item)
+                    }
+                    .presentationDetents([.fraction(0.8)])
+                    .presentationDragIndicator(.hidden)
                 }
+            }
+            .onChange(of: sheet) { newValue in
+                if newValue == nil { Task { await reloadServices() } }
+            }
+            .alert("移除快捷入口", isPresented: Binding(
+                get: { confirmRemove != nil },
+                set: { if !$0 { confirmRemove = nil } })) {
+                Button("取消", role: .cancel) { confirmRemove = nil }
+                Button("移除", role: .destructive) {
+                    if let item = confirmRemove {
+                        shortcuts.remove(item.id)
+                        confirmRemove = nil
+                    }
+                }
+            } message: {
+                Text("把「\(confirmRemove?.label ?? "")」从首页拿掉？")
             }
         }
     }
@@ -191,27 +219,20 @@ struct OverviewView: View {
     private var aiCard: some View {
         Button { sheet = .ai } label: {
             HStack(spacing: 12) {
-                ZStack {
-                    Circle().fill(Color.palBlue.opacity(0.12)).frame(width: 42, height: 42)
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundColor(.palBlue)
-                }
+                EntryTile(symbol: "sparkles", from: 0x6366F1, to: 0x0EA5E9, size: 42)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("AI 助手")
-                        .font(.system(size: 15.5, weight: .semibold))
+                        .font(.system(size: 14, weight: .bold))
                         .foregroundColor(.palText)
-                    Text("本地模型 · 查状态 / 翻文件 / 装容器")
-                        .font(.system(size: 11.8))
+                    Text("本地模型 · 离线可用 · 可查状态/动文件")
+                        .font(.system(size: 11))
                         .foregroundColor(.palMuted)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                 }
-                Spacer(minLength: 6)
-                Text("问一问")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(.palBlue)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .semibold))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Text("›")
+                    .font(.system(size: 20))
                     .foregroundColor(.palMuted)
             }
             .tappableCard(padding: 14)
@@ -220,49 +241,117 @@ struct OverviewView: View {
         .accessibilityLabel("AI 助手")
     }
 
+    private var appsCard: some View {
+        Button { sheet = .apps } label: {
+            HStack(spacing: 12) {
+                EntryTile(symbol: "square.grid.2x2.fill", from: 0x22C55E, to: 0x0EA5E9, size: 42)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("应用中心")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundColor(.palText)
+                    Text("装 / 卸软件 · 启停服务 · Alpine 官方源")
+                        .font(.system(size: 11))
+                        .foregroundColor(.palMuted)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Text("›")
+                    .font(.system(size: 20))
+                    .foregroundColor(.palMuted)
+            }
+            .tappableCard(padding: 14)
+        }
+        .buttonStyle(CardButtonStyle())
+        .accessibilityLabel("应用中心")
+    }
+
     private var entryCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            heading("快捷入口").padding(.leading, 5)
+        VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 0) {
-                entry("文件", "OverviewFiles") { tab = 1 }
-                entry("相册", "OverviewPhotos") { tab = 2 }
-                entry("影音", "OverviewVideos") { tab = 3 }
-                entry("网盘", "OverviewCloud") { tab = 4 }
-                entry("Docker", "OverviewDocker") { sheet = .docker }
-                entry("Mihomo", "OverviewMihomo") { sheet = .clash }
-                entrySymbol("链接下载", "arrow.down.circle.fill") { sheet = .parse }
+                Text("快捷入口")
+                    .font(.system(size: 12))
+                    .foregroundColor(.palMuted)
+                Spacer(minLength: 4)
+                Button { sheet = .picker } label: {
+                    Text("管理")
+                        .font(.system(size: 11))
+                        .foregroundColor(.palBlue)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
+            .padding(.horizontal, 5)
+
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 4), spacing: 10) {
+                ForEach(entryItems) { item in
+                    ShortcutTileView(item: item) { openShortcut(item) }
+                        .onLongPressGesture(minimumDuration: 0.45) {
+                            confirmRemove = item
+                        }
+                }
+                Button { sheet = .picker } label: {
+                    VStack(spacing: 7) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .fill(Color(hex: 0xF0F2F5))
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .stroke(Color(hex: 0xD6DBE3), lineWidth: 1)
+                            Image(systemName: "plus")
+                                .font(.system(size: 19, weight: .medium))
+                                .foregroundColor(Color(hex: 0x8A93A2))
+                        }
+                        .frame(width: 52, height: 52)
+                        Text("添加")
+                            .font(.system(size: 12))
+                            .foregroundColor(.palMuted)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(CardButtonStyle())
+                .accessibilityLabel("添加快捷入口")
+            }
+            .padding(.horizontal, 1)
         }
-        .overviewPanel(horizontal: 13)
+        .overviewPanel(horizontal: 12, vertical: 13)
     }
 
-    private func entry(_ title: String, _ asset: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 9) {
-                Image(decorative: asset).resizable().scaledToFit().frame(maxWidth: 44, maxHeight: 44)
-                Text(title).font(.system(size: 12.3, weight: .medium))
-                    .foregroundColor(.palText).lineLimit(1).minimumScaleFactor(0.75)
-            }
-            .frame(maxWidth: .infinity, minHeight: 68)
-            .contentShape(Rectangle())
+    private var entryItems: [HomeShortcutItem] {
+        shortcuts.ids.map { id in
+            if let builtin = HomeShortcutItem.builtin(id) { return builtin }
+            if let svc = serviceShortcuts.first(where: { $0.id == id }) { return svc }
+            return HomeShortcutItem(id: id, label: id, desc: "", page: -1,
+                                    symbol: "?", iconAsset: nil, from: 0x6366F1, to: 0x0EA5E9, url: nil)
         }
-        .buttonStyle(CardButtonStyle())
     }
 
-    private func entrySymbol(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 9) {
-                Image(systemName: symbol)
-                    .font(.system(size: 30, weight: .regular))
-                    .foregroundColor(Color.palBlue)
-                    .frame(maxWidth: 40, maxHeight: 40)
-                Text(title).font(.system(size: 12, weight: .medium))
-                    .foregroundColor(.palText).lineLimit(1).minimumScaleFactor(0.7)
-            }
-            .frame(maxWidth: .infinity, minHeight: 68)
-            .contentShape(Rectangle())
+    private func openShortcut(_ item: HomeShortcutItem) {
+        if let url = item.url {
+            openURL(url)
+            return
         }
-        .buttonStyle(CardButtonStyle())
+        switch item.id {
+        case "file": tab = 1
+        case "photo": tab = 2
+        case "video": tab = 3
+        case "cloud": tab = 4
+        case "link": sheet = .parse
+        case "docker": sheet = .docker
+        case "mihomo": sheet = .clash
+        default: break
+        }
+    }
+
+    private func reloadServices() async {
+        guard let api = app.api, let host = app.server?.host, !host.isEmpty else { return }
+        let r = try? await api.appsList()
+        let items = HomeShortcutItem.services(apps: r?.apps ?? [], host: host)
+        serviceShortcuts = items
+        shortcuts.dropMissing(available: Set(items.map { $0.id }))
     }
 
     private func heading(_ title: String) -> some View {
@@ -331,6 +420,29 @@ struct OverviewView: View {
         } catch {
             if !Task.isCancelled { self.error = error.localizedDescription }
         }
+        await reloadServices()
+    }
+}
+
+private struct ShortcutTileView: View {
+    let item: HomeShortcutItem
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 7) {
+                ShortcutIconView(item: item, size: 52)
+                Text(item.label)
+                    .font(.system(size: 12))
+                    .foregroundColor(.palText)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(CardButtonStyle())
+        .accessibilityLabel(item.label)
     }
 }
 

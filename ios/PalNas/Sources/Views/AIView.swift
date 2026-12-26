@@ -9,6 +9,7 @@ import UIKit
 
 struct AIView: View {
     @EnvironmentObject var app: AppState
+    @EnvironmentObject var engine: AIChatEngine
     @Environment(\.dismiss) private var dismiss
 
     @State private var status: AIStatus?
@@ -17,10 +18,6 @@ struct AIView: View {
     @State private var params: AIParams = AIStore.loadParams()
 
     @State private var input = ""
-    @State private var streaming = false
-    @State private var streamText = ""
-    @State private var streamThink = ""
-    @State private var lastTimes: AIChatTimes?
     @State private var toolRuns: [String: AIToolRun] = [:]
 
     @State private var error: String?
@@ -36,10 +33,12 @@ struct AIView: View {
     @State private var showParams = false
     @State private var showSkills = false
     @State private var showSessions = false
-    @State private var showImage = false
 
-    @State private var chatTask: Task<Void, Never>?
     @State private var pollTask: Task<Void, Never>?
+
+    private var streaming: Bool { engine.streaming }
+    private var streamText: String { engine.streamText }
+    private var streamThink: String { engine.streamThink }
 
     // MARK: 会话访问
 
@@ -108,9 +107,6 @@ struct AIView: View {
                     get: { currentID ?? sessions.first?.id ?? UUID() },
                     set: { currentID = $0 }), streaming: streaming)
             }
-            .sheet(isPresented: $showImage) {
-                AIImageSheet().environmentObject(app)
-            }
             .alert("确认执行", isPresented: Binding(
                 get: { pendingWrite != nil },
                 set: { if !$0 { pendingWrite = nil } })) {
@@ -124,16 +120,20 @@ struct AIView: View {
             } message: {
                 Text(confirmMessage)
             }
-            .interactiveDismissDisabled(streaming)
-            .task { await load() }
+            .task {
+                await load()
+                if let api = app.api { engine.attach(api: api) }
+            }
             .onAppear {
-                if sessions.isEmpty { sessions = [AISession()] }
-                if currentID == nil { currentID = sessions[0].id }
+                syncSessions()
             }
             .onChange(of: sessions) { list in AIStore.saveSessions(list) }
             .onChange(of: params) { p in AIStore.saveParams(p) }
+            .onChange(of: engine.completionSeq) { _ in syncSessions() }
+            .onChange(of: engine.activeSessionID) { sid in
+                if let sid, sessions.contains(where: { $0.id == sid }) { currentID = sid }
+            }
             .onDisappear {
-                chatTask?.cancel()
                 pollTask?.cancel()
             }
         }
@@ -189,8 +189,8 @@ struct AIView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18) {
-                    if let error {
-                        Label(error, systemImage: "exclamationmark.triangle")
+                    if let err = error ?? engine.error {
+                        Label(err, systemImage: "exclamationmark.triangle")
                             .font(.system(size: 12.5))
                             .foregroundColor(.palBad)
                             .fixedSize(horizontal: false, vertical: true)
@@ -354,7 +354,9 @@ struct AIView: View {
             if streamText.isEmpty {
                 HStack(spacing: 7) {
                     ProgressView().scaleEffect(0.7)
-                    Text(streamThink.isEmpty ? "正在加载模型…" : "思考中…")
+                    Text(streamThink.isEmpty
+                         ? (engine.stage.isEmpty ? "正在加载模型…" : engine.stage)
+                         : "思考中…")
                         .font(.system(size: 13))
                         .foregroundColor(.palMuted)
                 }
@@ -420,7 +422,6 @@ struct AIView: View {
             Button { showParams = true } label: { Label("参数设置", systemImage: "slider.horizontal.3") }
             Button { showPerms = true } label: { Label("权限管理", systemImage: "lock.shield") }
             Button { showSkills = true } label: { Label("技能", systemImage: "book") }
-            Button { showImage = true } label: { Label("AI 画图", systemImage: "photo") }
             Divider()
             ShareLink(item: exportText) {
                 Label("导出对话", systemImage: "square.and.arrow.up")
@@ -463,6 +464,16 @@ struct AIView: View {
         }
     }
 
+    private func syncSessions() {
+        let list = AIStore.loadSessions()
+        sessions = list
+        if let sid = engine.activeSessionID, list.contains(where: { $0.id == sid }) {
+            currentID = sid
+        } else if currentID == nil || !list.contains(where: { $0.id == currentID }) {
+            currentID = list.first?.id
+        }
+    }
+
     private func send(_ text: String) {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !body.isEmpty, !streaming, app.api != nil else { return }
@@ -472,6 +483,7 @@ struct AIView: View {
         let i = index
         if sessions[i].messages.isEmpty { sessions[i].autoTitle(body) }
         sessions[i].messages.append(AIMessage(role: "user", content: body))
+        AIStore.saveSessions(sessions)
         start()
     }
 
@@ -483,69 +495,23 @@ struct AIView: View {
         var m = AIMessage(role: "user", content: body)
         m.hidden = true
         sessions[i].messages.append(m)
+        AIStore.saveSessions(sessions)
         start()
     }
 
     private func start() {
         guard let api = app.api, !streaming else { return }
+        AIStore.saveSessions(sessions)
         let payload = AISelfInfo.payload(session.messages, status: status, params: params,
                                           policyOK: policyOK)
-        streaming = true
-        streamText = ""
-        streamThink = ""
-        lastTimes = nil
         error = nil
-        chatTask = Task { @MainActor in
-            do {
-                for try await ev in api.aiChat(messages: payload,
-                                               temperature: params.temperature,
-                                               maxTokens: params.maxTokens,
-                                               clientActions: AIToolCatalog.all) {
-                    switch ev {
-                    case .content(let s): streamText += s
-                    case .reasoning(let s): streamThink += s
-                    case .finished(let t): lastTimes = t
-                    }
-                }
-                finishStream(cancelled: false)
-            } catch {
-                if Task.isCancelled {
-                    finishStream(cancelled: true)
-                } else {
-                    streaming = false
-                    self.error = (error as? PalError)?.message ?? error.localizedDescription
-                    finishStream(cancelled: true)
-                }
-            }
-        }
+        engine.start(api: api, sessionID: session.id, messages: payload,
+                     temperature: params.temperature, maxTokens: params.maxTokens,
+                     clientActions: AIToolCatalog.all)
     }
 
     private func stop() {
-        chatTask?.cancel()
-    }
-
-    private func finishStream(cancelled: Bool) {
-        streaming = false
-        let got = streamText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let think = streamThink.trimmingCharacters(in: .whitespacesAndNewlines)
-        let body = got.isEmpty ? think : got
-        streamText = ""
-        streamThink = ""
-        guard !body.isEmpty, !sessions.isEmpty else { lastTimes = nil; return }
-        var meta: [String] = []
-        if cancelled {
-            meta.append("已停止")
-        } else if let t = lastTimes {
-            if let tps = t.predicted_per_second { meta.append(String(format: "%.2f tok/s", tps)) }
-            if let n = t.predicted_n { meta.append("\(n) tok") }
-        }
-        let i = index
-        sessions[i].messages.append(AIMessage(
-            role: "assistant",
-            content: body,
-            meta: meta.isEmpty ? nil : meta.joined(separator: " · "),
-            thinking: (got.isEmpty || think.isEmpty) ? nil : think))
-        lastTimes = nil
+        engine.stop()
     }
 
     private func regenerate() {
@@ -556,6 +522,7 @@ struct AIView: View {
             toast = "没有可重新生成的内容"
             return
         }
+        AIStore.saveSessions(sessions)
         // 去掉末尾的 assistant 后重新请求：start() 会用现有历史
         start()
     }

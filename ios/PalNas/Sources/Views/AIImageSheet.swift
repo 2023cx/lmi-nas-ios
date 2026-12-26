@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-// MARK: - AI 画图（本机 stable-diffusion.cpp / DreamShaper-8-LCM）
+// MARK: - AI 画图（本机 stable-diffusion.cpp / Realistic Vision V6.0 B1）
 //
 // 与安卓 AiImagePanel、网页「AI 画图」共用 palweb 的 /api/ai/img/* 接口：
 // 状态 / 引擎启停 / 模型下载 / 提示词生成（异步任务 + 轮询）/ 历史缩略图 / 存到相册。
@@ -10,6 +10,9 @@ import UIKit
 struct AIImageSheet: View {
     @EnvironmentObject var app: AppState
     @Environment(\.dismiss) private var dismiss
+
+    /// 从模型列表切换过来时，已下载但没启动就自动拉起图像引擎
+    var autoStart: Bool = false
 
     @State private var status: AIImgStatus?
     @State private var prompt = ""
@@ -77,7 +80,10 @@ struct AIImageSheet: View {
                 }
             }
         }
-        .task { await loadStatus() }
+        .task {
+            await loadStatus()
+            if autoStart { await ensureEngineStarted() }
+        }
         .onDisappear { pollTask?.cancel() }
     }
 
@@ -89,11 +95,11 @@ struct AIImageSheet: View {
         for (_, dl) in s.downloads ?? [:] {
             if let pct = dl.pct, pct > 0, pct < 100 { return "正在下载模型 \(pct)%" }
         }
-        if s.installed != true { return "模型未下载（约 1.5 GB）" }
+        if s.installed != true { return "模型未下载（约 1.6 GB）" }
         if s.ready == true {
-            return "\(s.model ?? "DreamShaper-8-LCM") · 已就绪 · 端口 \(s.port ?? 8902)"
+            return "\(s.model ?? "Realistic Vision V6.0 B1") · 已就绪 · 端口 \(s.port ?? 8902)"
         }
-        return "\(s.model ?? "DreamShaper-8-LCM") · 已下载，引擎未启动"
+        return "\(s.model ?? "Realistic Vision V6.0 B1") · 已下载，引擎未启动"
     }
 
     private var statusCard: some View {
@@ -340,6 +346,25 @@ struct AIImageSheet: View {
         }
     }
 
+    @MainActor
+    private func ensureEngineStarted() async {
+        guard let api = app.api, status?.engine == true, status?.installed == true else { return }
+        if status?.ready == true { return }
+        if status?.running == true {
+            startStatusPolling(seconds: 120)
+            return
+        }
+        svcBusy = true
+        defer { svcBusy = false }
+        do {
+            let r = try await api.imgService("start")
+            toast = r.message ?? "正在启动图像引擎"
+            startStatusPolling(seconds: 120)
+        } catch {
+            toast = (error as? PalError)?.message ?? error.localizedDescription
+        }
+    }
+
     private func toggleEngine() {
         guard let api = app.api else { return }
         let act = status?.ready == true ? "stop" : "start"
@@ -358,7 +383,7 @@ struct AIImageSheet: View {
 
     private func downloadModel() {
         guard let api = app.api else { return }
-        let id = status?.models?.first?.id ?? "dreamshaper-8-lcm"
+        let id = status?.models?.first?.id ?? "realistic-vision-v60"
         Task { @MainActor in
             do {
                 let r = try await api.imgInstall(id)

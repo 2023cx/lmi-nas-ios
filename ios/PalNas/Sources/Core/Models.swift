@@ -104,6 +104,61 @@ struct DefaultCred: Decodable {
 
 struct SimpleOK: Decodable { var ok: Bool?; var error: String? }
 
+// MARK: - 应用中心（与安卓 AppsView / AppDetail 对应）
+
+struct PalApp: Decodable, Identifiable, Equatable {
+    var id: String
+    var name: String
+    var cat: String?
+    var pkg: [String]?
+    var size: String?
+    var desc: String?
+    var hint: String?
+    var port: Int?
+    var icon: String?
+    var installed: Bool?
+    var svc_on: Bool?
+    var web: Bool?
+    var autostart: Bool?
+    var state: String?
+    var pid: Int?
+
+    var isInstalled: Bool { installed ?? false }
+    var isService: Bool { svc_on ?? false }
+    var hasWeb: Bool { (web ?? false) && (port ?? 0) > 0 }
+}
+
+struct AppsJob: Decodable, Equatable {
+    var id: String?
+    var title: String?
+    var action: String?
+    var app: String?
+    var done: Bool?
+    var ok: Bool?
+    var error: String?
+    var log: String?
+    var started: Double?
+}
+
+struct AppsResponse: Decodable {
+    var ok: Bool?
+    var apps: [PalApp]?
+    var apk: String?
+    var job: AppsJob?
+}
+
+struct AppsJobResponse: Decodable {
+    var ok: Bool?
+    var error: String?
+    var job: AppsJob?
+}
+
+struct AppsLogResponse: Decodable {
+    var ok: Bool?
+    var error: String?
+    var log: String?
+}
+
 // MARK: - 文件操作（复制 / 移动）
 
 struct FopJob: Decodable {

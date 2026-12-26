@@ -145,6 +145,47 @@ struct PalAPI {
         try await post(SimpleOK.self, .web, "/api/account", ["user": user, "pass": pass])
     }
 
+    // MARK: - 应用中心（：80 /api/apps/*）
+
+    func appsList() async throws -> AppsResponse {
+        try await get(AppsResponse.self, .web, "/api/apps")
+    }
+
+    func appsJob(_ id: String) async throws -> AppsJobResponse {
+        try await get(AppsJobResponse.self, .web, "/api/apps/job", ["id": id])
+    }
+
+    func appsLog(_ id: String, lines: Int = 120) async throws -> AppsLogResponse {
+        try await get(AppsLogResponse.self, .web, "/api/apps/log",
+                     ["id": id, "lines": "\(lines)"])
+    }
+
+    func appsInstall(_ id: String) async throws -> AppsJobResponse {
+        try await post(AppsJobResponse.self, .web, "/api/apps/install", ["id": id], timeout: 60)
+    }
+
+    func appsRemove(_ id: String) async throws -> AppsJobResponse {
+        try await post(AppsJobResponse.self, .web, "/api/apps/remove",
+                       ["id": id, "confirm": true], timeout: 60)
+    }
+
+    func appsStart(_ id: String) async throws -> SimpleOK {
+        try await post(SimpleOK.self, .web, "/api/apps/start", ["id": id], timeout: 40)
+    }
+
+    func appsStop(_ id: String) async throws -> SimpleOK {
+        try await post(SimpleOK.self, .web, "/api/apps/stop", ["id": id], timeout: 40)
+    }
+
+    func appsRestart(_ id: String) async throws -> SimpleOK {
+        try await post(SimpleOK.self, .web, "/api/apps/restart", ["id": id], timeout: 50)
+    }
+
+    func appsAutostart(_ id: String, on: Bool) async throws -> SimpleOK {
+        try await post(SimpleOK.self, .web, "/api/apps/autostart",
+                       ["id": id, "on": on], timeout: 20)
+    }
+
     func fileList(_ path: String) async throws -> FileListing {
         try await get(FileListing.self, .web, "/api/files", ["path": path])
     }
@@ -746,6 +787,11 @@ struct PalAPI {
                        ["name": name, "confirm": true])
     }
 
+    func aiResetSkill(_ name: String) async throws -> AISkillResp {
+        try await post(AISkillResp.self, .web, "/api/ai/skill/reset",
+                       ["name": name, "confirm": true], timeout: 30)
+    }
+
     /// 只提交改动的那几项，服务端按 key 合并
     @discardableResult
     func aiSetPerms(_ patch: [String: Bool]) async throws -> AIPermsResp {
@@ -839,6 +885,28 @@ struct PalAPI {
         authorize(&req, .web, auth: true)
         let data = try await send(req, timeout: 15)
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+    }
+
+    // MARK: - 后台对话任务（切后台 / 关聊天框不断流）
+
+    func aiChatStart(messages: [[String: Any]], temperature: Double, maxTokens: Int,
+                     clientActions: [String] = []) async throws -> AIChatStartResp {
+        var payload: [String: Any] = [
+            "messages": messages,
+            "temperature": max(0, min(2, temperature)),
+            "max_tokens": max(16, min(2048, maxTokens)),
+        ]
+        if !clientActions.isEmpty { payload["client_actions"] = clientActions }
+        return try await post(AIChatStartResp.self, .web, "/api/ai/chat/start", payload, timeout: 45)
+    }
+
+    func aiChatJob(_ id: String) async throws -> AIChatJob {
+        try await get(AIChatJob.self, .web, "/api/ai/chat/job", ["id": id])
+    }
+
+    @discardableResult
+    func aiChatCancel(_ id: String) async throws -> SimpleOK {
+        try await post(SimpleOK.self, .web, "/api/ai/chat/cancel", ["id": id], timeout: 15)
     }
 
     /// 流式对话。服务端把 llama-server 的 SSE 原样转发过来，这里只挑 delta 里的正文和思考。

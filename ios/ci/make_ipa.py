@@ -153,12 +153,23 @@ def push_via_api(work: Path, owner: str, repo: str, branch: str, token: str) -> 
     只上传内容有变化的文件，没变的 blob 直接复用远端的。返回新 commit 的 sha。"""
     import base64
     import hashlib
-    ref = api("GET", "/repos/%s/%s/git/ref/heads/%s" % (owner, repo, branch), token)
-    parent = ref["object"]["sha"]
-    base = api("GET", "/repos/%s/%s/git/commits/%s" % (owner, repo, parent), token)
-    tree = api("GET", "/repos/%s/%s/git/trees/%s?recursive=1"
-               % (owner, repo, base["tree"]["sha"]), token)
-    old = {t["path"]: t["sha"] for t in tree.get("tree", []) if t.get("type") == "blob"}
+    empty_repo = False
+    try:
+        ref = api("GET", "/repos/%s/%s/git/ref/heads/%s" % (owner, repo, branch), token)
+        parent = ref["object"]["sha"]
+        base = api("GET", "/repos/%s/%s/git/commits/%s" % (owner, repo, parent), token)
+        tree = api("GET", "/repos/%s/%s/git/trees/%s?recursive=1"
+                   % (owner, repo, base["tree"]["sha"]), token)
+        old = {t["path"]: t["sha"] for t in tree.get("tree", []) if t.get("type") == "blob"}
+        base_tree = base["tree"]["sha"]
+    except RuntimeError as e:
+        if "empty" not in str(e).lower() and "404" not in str(e):
+            raise
+        # 刚建的空仓库还没有任何 ref，从零创建首个 commit。
+        empty_repo = True
+        parent = None
+        old = {}
+        base_tree = None
 
     items, uploaded = [], 0
     for p in sorted(work.rglob("*")):
@@ -173,13 +184,20 @@ def push_via_api(work: Path, owner: str, repo: str, branch: str, token: str) -> 
             sha = b["sha"]
             uploaded += 1
         items.append({"path": rel, "mode": "100644", "type": "blob", "sha": sha})
-    new_tree = api("POST", "/repos/%s/%s/git/trees" % (owner, repo), token,
-                   {"base_tree": base["tree"]["sha"], "tree": items})
-    commit = api("POST", "/repos/%s/%s/git/commits" % (owner, repo), token,
-                 {"message": "build iOS client (auto)", "tree": new_tree["sha"],
-                  "parents": [parent]})
-    api("PATCH", "/repos/%s/%s/git/refs/heads/%s" % (owner, repo, branch), token,
-        {"sha": commit["sha"], "force": False})
+    tree_body = {"tree": items}
+    if base_tree:
+        tree_body["base_tree"] = base_tree
+    new_tree = api("POST", "/repos/%s/%s/git/trees" % (owner, repo), token, tree_body)
+    commit_body = {"message": "build iOS client (auto)", "tree": new_tree["sha"]}
+    if parent:
+        commit_body["parents"] = [parent]
+    commit = api("POST", "/repos/%s/%s/git/commits" % (owner, repo), token, commit_body)
+    if empty_repo:
+        api("POST", "/repos/%s/%s/git/refs" % (owner, repo), token,
+            {"ref": "refs/heads/%s" % branch, "sha": commit["sha"]})
+    else:
+        api("PATCH", "/repos/%s/%s/git/refs/heads/%s" % (owner, repo, branch), token,
+            {"sha": commit["sha"], "force": False})
     log("    API 推送完成：上传 %d 个变化的文件，commit %s" % (uploaded, commit["sha"][:10]))
     return commit["sha"]
 

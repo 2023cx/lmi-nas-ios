@@ -4,6 +4,7 @@ import BackgroundTasks
 @main
 struct PalNasApp: App {
     @StateObject private var app = AppState()
+    @StateObject private var aiChat = AIChatEngine()
 
     init() {
         // 系统空闲时唤醒做增量备份（免费签名也能注册，调不调度由系统决定）
@@ -21,6 +22,7 @@ struct PalNasApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(app)
+                .environmentObject(aiChat)
                 .preferredColorScheme(.light)
         }
     }

@@ -104,6 +104,7 @@ struct AISkillItem: Decodable, Identifiable {
     var file: String?
     var policy: Bool?
     var builtin: Bool?
+    var resettable: Bool?
     var brief: String?
     var id: String { name }
 }
@@ -125,6 +126,7 @@ struct AISkillResp: Decodable {
     var bytes: Int?
     var policy: Bool?
     var builtin: Bool?
+    var resettable: Bool?
 }
 
 struct AIPermsResp: Decodable {
@@ -159,7 +161,27 @@ struct AIInstallResp: Decodable {
     var error: String?
 }
 
-struct AIChatTimes {
+/// POST /api/ai/chat/start 的返回：服务端后台任务 id，断开手机连接也会继续跑
+struct AIChatStartResp: Decodable {
+    var ok: Bool?
+    var id: String
+}
+
+/// GET /api/ai/chat/job?id=... 的快照；轮询用 content/reasoning 做增量刷新
+struct AIChatJob: Decodable {
+    var ok: Bool?
+    var id: String?
+    var status: String?
+    var stage: String?
+    var content: String?
+    var reasoning: String?
+    var error: String?
+    var timings: AIChatTimes?
+    var created: Double?
+    var finished: Double?
+}
+
+struct AIChatTimes: Decodable {
     var predicted_n: Int?
     var predicted_per_second: Double?
 }
@@ -204,10 +226,18 @@ struct AIParams: Codable, Equatable {
     var system: String = ""
 }
 
+/// 正在服务端生成、但手机端还没取回结果的对话任务（关聊天框/切后台后恢复用）
+struct AIPendingJob: Codable {
+    var id: String
+    var sessionID: UUID
+    var created: Double
+}
+
 /// 会话与参数存 UserDefaults（历史对话不算机密，且要能在恢复出厂后随 App 保留）
 enum AIStore {
     private static let sessionsKey = "pal.ai.sessions.v1"
     private static let paramsKey = "pal.ai.params.v1"
+    private static let pendingKey = "pal.ai.pendingJob.v1"
 
     static func loadSessions() -> [AISession] {
         guard let data = UserDefaults.standard.data(forKey: sessionsKey),
@@ -230,6 +260,31 @@ enum AIStore {
     static func saveParams(_ p: AIParams) {
         guard let data = try? JSONEncoder().encode(p) else { return }
         UserDefaults.standard.set(data, forKey: paramsKey)
+    }
+
+    static func loadPendingJob() -> AIPendingJob? {
+        guard let data = UserDefaults.standard.data(forKey: pendingKey),
+              let job = try? JSONDecoder().decode(AIPendingJob.self, from: data) else { return nil }
+        return job
+    }
+
+    static func savePendingJob(_ job: AIPendingJob?) {
+        if let job, let data = try? JSONEncoder().encode(job) {
+            UserDefaults.standard.set(data, forKey: pendingKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: pendingKey)
+        }
+    }
+
+    @discardableResult
+    static func appendAssistant(sessionID: UUID, content: String, thinking: String?,
+                                meta: String?) -> Bool {
+        var list = loadSessions()
+        guard let i = list.firstIndex(where: { $0.id == sessionID }) else { return false }
+        list[i].messages.append(AIMessage(role: "assistant", content: content, meta: meta,
+                                          thinking: thinking))
+        saveSessions(list)
+        return true
     }
 }
 
