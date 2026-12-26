@@ -316,10 +316,17 @@ struct AIImageSheet: View {
         guard let api = app.api, let link = api.imgURL(raw) else { return }
         Task {
             do {
-                let (data, _) = try await URLSession.shared.data(for: URLRequest(url: link))
-                if let img = UIImage(data: data) {
-                    preview = img
+                let (data, resp) = try await URLSession.shared.data(for: URLRequest(url: link))
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                guard (200..<300).contains(code) else {
+                    toast = "图片加载失败：服务器返回 \(code)"
+                    return
                 }
+                guard let img = UIImage(data: data) else {
+                    toast = "图片加载失败：返回内容不是图片"
+                    return
+                }
+                preview = img
             } catch {
                 toast = "图片加载失败：\(error.localizedDescription)"
             }
@@ -410,7 +417,32 @@ struct AIImageSheet: View {
             toast = "还没有可保存的图片"
             return
         }
-        UIImageWriteToSavedPhotosAlbum(preview, nil, nil, nil)
-        toast = "已保存到相册"
+        PhotoSaver.shared.save(preview) { ok, err in
+            DispatchQueue.main.async {
+                self.toast = ok ? "已保存到相册"
+                    : "保存失败：\(err?.localizedDescription ?? "请在设置中允许访问相册")"
+            }
+        }
+    }
+}
+
+/// UIImageWriteToSavedPhotosAlbum 的回调需要 NSObject 目标
+private final class PhotoSaver: NSObject {
+    static let shared = PhotoSaver()
+    private var onDone: ((Bool, Error?) -> Void)?
+
+    func save(_ image: UIImage, _ done: @escaping (Bool, Error?) -> Void) {
+        onDone = done
+        UIImageWriteToSavedPhotosAlbum(
+            image, self,
+            #selector(image(_:didFinishSavingWithError:contextInfo:)), nil)
+    }
+
+    @objc private func image(_ image: UIImage,
+                             didFinishSavingWithError error: Error?,
+                             contextInfo: UnsafeMutableRawPointer?) {
+        let cb = onDone
+        onDone = nil
+        cb?(error == nil, error)
     }
 }

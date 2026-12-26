@@ -819,10 +819,12 @@ struct PalAPI {
                        timeout: 30)
     }
 
-    /// 后端返回的是 "/api/download?path=...&inline=1"，直接拼成可加载的图片直链
+    /// 后端返回的是 "/api/download?path=...&inline=1"，直接拼成可加载的图片直链。
+    /// 必须带 ?t=（link: true）：AsyncImage / UIImage 直链请求不会带 Authorization 头，
+    /// 不带 t 会被 palweb 的 _guard() 拦成 401，表现为预览和缩略图全空白。
     func imgURL(_ raw: String?) -> URL? {
         guard let raw, !raw.isEmpty else { return nil }
-        return url(.web, raw, auth: false)
+        return url(.web, raw, link: true)
     }
 
     func aiInstall(_ id: String) async throws -> AIInstallResp {
