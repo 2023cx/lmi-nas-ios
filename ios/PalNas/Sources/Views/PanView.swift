@@ -75,8 +75,9 @@ struct PanView: View {
                     Button {
                         showShare = true
                     } label: {
-                        Image(systemName: "link.badge.plus")
+                        Image(systemName: "arrow.triangle.2.circlepath")
                     }
+                    .accessibilityLabel("自动转存")
                     .disabled(!loggedIn)
                 }
             }

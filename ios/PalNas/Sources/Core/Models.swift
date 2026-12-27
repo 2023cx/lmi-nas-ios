@@ -467,6 +467,45 @@ struct PanShareTransfer: Decodable {
     var code: String?
 }
 
+/// 自动转存任务（GET /api/autosave/tasks）
+struct PanAutoTask: Decodable, Identifiable {
+    var id: String
+    var name: String?
+    var title: String?
+    var url: String?
+    var pwd: String?
+    var dir: String?
+    var interval: Int?
+    var enabled: Bool?
+    var created: Double?
+    var last_run: Double?
+    var next_run: Double?
+    var last_status: String?
+    var last_msg: String?
+    var last_count: Int?
+    var total_transferred: Int?
+    var running: Bool?
+}
+
+struct PanAutoTasks: Decodable {
+    var ok: Bool?
+    var tasks: [PanAutoTask]?
+    var now: Double?
+    var error: String?
+    var code: String?
+}
+
+/// POST /api/autosave/tasks 及其动作接口的统一返回
+struct PanAutoTaskResp: Decodable {
+    var ok: Bool?
+    var task: PanAutoTask?
+    var msg: String?
+    var error: String?
+    var code: String?
+    var running: Bool?
+    var removed: Bool?
+}
+
 /// /api/play/<id> 的返回：告诉客户端这条片子能不能直接喂 AVPlayer，
 /// 还是需要服务端先换壳（remux）/ 重编码（transcode）
 struct PlayInfo: Decodable {

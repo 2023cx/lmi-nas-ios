@@ -610,6 +610,37 @@ struct PalAPI {
                        ["share_token": token, "dir": dir], timeout: 90)
     }
 
+    /// 自动转存任务列表（后台定时追更分享）
+    func panAutoTasks() async throws -> PanAutoTasks {
+        try await get(PanAutoTasks.self, .pan, "/api/autosave/tasks")
+    }
+
+    /// 新建或更新一个自动转存任务；创建后后台会立即检查一次分享
+    func panAutoSave(url: String, pwd: String, dir: String, name: String,
+                     interval: Int, enabled: Bool = true) async throws -> PanAutoTaskResp {
+        try await post(PanAutoTaskResp.self, .pan, "/api/autosave/tasks",
+                       ["url": url, "pwd": pwd, "dir": dir, "name": name,
+                        "interval": interval, "enabled": enabled], timeout: 45)
+    }
+
+    /// 删除自动转存任务（不影响已经转存到网盘的文件）
+    func panAutoDelete(id: String) async throws -> PanAutoTaskResp {
+        try await post(PanAutoTaskResp.self, .pan, "/api/autosave/tasks/delete",
+                       ["id": id], timeout: 15)
+    }
+
+    /// 暂停 / 启用自动转存任务
+    func panAutoToggle(id: String, enabled: Bool) async throws -> PanAutoTaskResp {
+        try await post(PanAutoTaskResp.self, .pan, "/api/autosave/tasks/toggle",
+                       ["id": id, "enabled": enabled], timeout: 15)
+    }
+
+    /// 让后台立刻检查一次分享更新
+    func panAutoRun(id: String) async throws -> PanAutoTaskResp {
+        try await post(PanAutoTaskResp.self, .pan, "/api/autosave/tasks/run",
+                       ["id": id], timeout: 15)
+    }
+
     // MARK: - 网盘配置（palpan，与网页端「凭证 → 扫码 → 浏览」三步同一组接口）
 
     func panSaveConfig(id: String, secret: String) async throws -> PanConfigSaved {
