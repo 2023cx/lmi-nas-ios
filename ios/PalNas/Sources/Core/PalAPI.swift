@@ -620,12 +620,16 @@ struct PalAPI {
         try await get(PanAutoTasks.self, .pan, "/api/autosave/tasks")
     }
 
-    /// 新建或更新一个自动转存任务；创建后后台会立即检查一次分享
-    func panAutoSave(url: String, pwd: String, dir: String, name: String,
+    /// 新建或更新一个自动转存任务；传入已有任务 id 时表示编辑保存
+    func panAutoSave(id: String? = nil, url: String, pwd: String, dir: String, name: String,
                      interval: Int, enabled: Bool = true) async throws -> PanAutoTaskResp {
-        try await post(PanAutoTaskResp.self, .pan, "/api/autosave/tasks",
-                       ["url": url, "pwd": pwd, "dir": dir, "name": name,
-                        "interval": interval, "enabled": enabled], timeout: 45)
+        var body: [String: Any] = [
+            "url": url, "pwd": pwd, "dir": dir, "name": name,
+            "interval": interval, "enabled": enabled,
+        ]
+        if let id, !id.isEmpty { body["id"] = id }
+        return try await post(PanAutoTaskResp.self, .pan, "/api/autosave/tasks",
+                              body, timeout: 45)
     }
 
     /// 删除自动转存任务（不影响已经转存到网盘的文件）

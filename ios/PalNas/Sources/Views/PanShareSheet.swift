@@ -847,6 +847,81 @@ struct PanShareSheet: View {
 
 // MARK: - 自动转存任务列表
 
+private struct PanGlassBackdrop: View {
+    var body: some View {
+        ZStack {
+            Color(red: 0.93, green: 0.955, blue: 1.0)
+                .ignoresSafeArea()
+            LinearGradient(colors: [
+                Color(red: 0.88, green: 0.93, blue: 1.0),
+                Color(red: 0.97, green: 0.96, blue: 1.0),
+                Color(red: 0.90, green: 0.98, blue: 0.99)
+            ], startPoint: .topLeading, endPoint: .bottomTrailing)
+                .ignoresSafeArea()
+            Circle()
+                .fill(Color.palBlue.opacity(0.20))
+                .frame(width: 330, height: 330)
+                .blur(radius: 90)
+                .offset(x: -130, y: -290)
+            Circle()
+                .fill(Color(red: 0.55, green: 0.44, blue: 0.98).opacity(0.15))
+                .frame(width: 300, height: 300)
+                .blur(radius: 95)
+                .offset(x: 150, y: 140)
+            Circle()
+                .fill(Color(red: 0.18, green: 0.78, blue: 0.88).opacity(0.13))
+                .frame(width: 260, height: 260)
+                .blur(radius: 90)
+                .offset(x: -110, y: 390)
+        }
+    }
+}
+
+private struct PanGlassCardModifier: ViewModifier {
+    var radius: CGFloat = 22
+    var padding: CGFloat = 15
+
+    func body(content: Content) -> some View {
+        content
+            .padding(padding)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .background(
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(Color.white.opacity(0.30))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .stroke(
+                        LinearGradient(colors: [Color.white.opacity(0.95), Color.white.opacity(0.24)],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing),
+                        lineWidth: 1
+                    )
+            )
+            .shadow(color: Color(red: 0.16, green: 0.25, blue: 0.45).opacity(0.10),
+                    radius: 20, x: 0, y: 10)
+    }
+}
+
+private extension View {
+    func panGlassCard(radius: CGFloat = 22, padding: CGFloat = 15) -> some View {
+        modifier(PanGlassCardModifier(radius: radius, padding: padding))
+    }
+
+    func panGlassField(minHeight: CGFloat = 44) -> some View {
+        self
+            .font(.system(size: 13.5))
+            .foregroundColor(Color.palText)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .frame(minHeight: minHeight, alignment: .leading)
+            .background(Color.white.opacity(0.52), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(Color.white.opacity(0.88), lineWidth: 0.8)
+            )
+    }
+}
+
 struct PanAutoTaskListSheet: View {
     @EnvironmentObject var app: AppState
     @Environment(\.dismiss) private var dismiss
@@ -858,61 +933,57 @@ struct PanAutoTaskListSheet: View {
     @State private var busyID: String?
     @State private var deleteTarget: PanAutoTask?
     @State private var showDeleteConfirm = false
+    @State private var editTarget: PanAutoTask?
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 12) {
-                    if loading && tasks.isEmpty {
-                        VStack(spacing: 10) {
-                            ProgressView()
-                            Text("正在读取自动转存任务…")
-                                .font(.system(size: 12.5))
-                                .foregroundColor(Color.palMuted)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 36)
-                        .cardBackground(padding: 14)
-                    } else if let err = errorText, tasks.isEmpty {
-                        errorCard(err)
-                    } else if tasks.isEmpty {
-                        VStack(spacing: 8) {
-                            Image(systemName: "tray")
-                                .font(.system(size: 28))
-                                .foregroundColor(Color.palMuted.opacity(0.55))
-                            Text("还没有自动转存任务")
-                                .font(.system(size: 13.5, weight: .medium))
-                                .foregroundColor(Color.palText)
-                            Text("在分享页解析链接后选择「设置定时任务」即可添加。")
-                                .font(.system(size: 12))
-                                .foregroundColor(Color.palMuted)
-                                .multilineTextAlignment(.center)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 28)
-                        .cardBackground(padding: 14)
-                    } else {
-                        ForEach(tasks) { t in
-                            taskCard(t)
+            ZStack {
+                PanGlassBackdrop()
+                ScrollView {
+                    VStack(spacing: 14) {
+                        summaryHeader
+                        if loading && tasks.isEmpty {
+                            loadingCard
+                        } else if let err = errorText, tasks.isEmpty {
+                            errorCard(err)
+                        } else if tasks.isEmpty {
+                            emptyCard
+                        } else {
+                            ForEach(tasks) { t in
+                                taskCard(t)
+                            }
+                            if let err = errorText {
+                                errorCard(err)
+                            }
                         }
                     }
+                    .padding(.horizontal, 14)
+                    .padding(.top, 10)
+                    .padding(.bottom, 24)
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
+                .scrollDismissesKeyboard(.interactively)
+                .refreshable { await loadTasks() }
             }
-            .refreshable { await loadTasks() }
-            .background(Color.palBg.ignoresSafeArea())
             .navigationTitle("自动转存任务")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.ultraThinMaterial, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
                     Button("关闭") { dismiss() }
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundColor(Color.palBlue)
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button {
                         Task { await loadTasks() }
                     } label: {
                         Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(Color.palBlue)
+                            .frame(width: 32, height: 32)
+                            .background(.ultraThinMaterial, in: Circle())
+                            .overlay(Circle().stroke(Color.white.opacity(0.8), lineWidth: 0.8))
                     }
                     .disabled(loading)
                 }
@@ -923,6 +994,13 @@ struct PanAutoTaskListSheet: View {
                     try? await Task.sleep(nanoseconds: 2_500_000_000)
                     await loadTasks(silent: true)
                 }
+            }
+            .sheet(item: $editTarget) { t in
+                PanAutoTaskEditSheet(task: t) {
+                    onChanged()
+                    Task { await loadTasks(silent: true) }
+                }
+                .environmentObject(app)
             }
             .alert("删除自动转存任务？", isPresented: $showDeleteConfirm) {
                 Button("取消", role: .cancel) { deleteTarget = nil }
@@ -935,6 +1013,106 @@ struct PanAutoTaskListSheet: View {
                 Text("只删除定时追更任务，已经转存到网盘的文件不会被删除。")
             }
         }
+    }
+
+    // MARK: - 顶部概览
+
+    private var summaryHeader: some View {
+        let total = tasks.count
+        let active = tasks.filter { $0.enabled ?? true }.count
+        let issues = tasks.filter { ($0.enabled ?? true) && $0.last_status == "error" }.count
+        let files = tasks.reduce(0) { $0 + ($1.total_transferred ?? 0) }
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(LinearGradient(colors: [Color.palBlue, Color.palBlueSoft],
+                                             startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .frame(width: 46, height: 46)
+                        .shadow(color: Color.palBlue.opacity(0.28), radius: 8, y: 4)
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .font(.system(size: 18, weight: .bold))
+                        .foregroundColor(.white)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("自动追更中心")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundColor(Color.palText)
+                    Text("\(active) 个任务自动运行中 · 共 \(total) 个任务")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(Color.palMuted)
+                }
+                Spacer(minLength: 0)
+            }
+            HStack(spacing: 9) {
+                statTile("累计文件", value: files, icon: "doc.on.doc.fill", color: Color.palBlue)
+                statTile("运行中", value: active, icon: "bolt.fill", color: Color.palOk)
+                statTile("待处理", value: issues, icon: "exclamationmark.triangle.fill",
+                         color: issues > 0 ? Color.palBad : Color.palMuted)
+            }
+        }
+        .panGlassCard(radius: 26, padding: 16)
+    }
+
+    private func statTile(_ title: String, value: Int, icon: String, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(.system(size: 9.5, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 10.5, weight: .medium))
+            }
+            .foregroundColor(Color.palMuted)
+            Text("\(value)")
+                .font(.system(size: 19, weight: .bold, design: .rounded))
+                .foregroundColor(color)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 9)
+        .background(Color.white.opacity(0.36), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(Color.white.opacity(0.78), lineWidth: 0.7)
+        )
+    }
+
+    // MARK: - 空态 / 加载 / 错误
+
+    private var loadingCard: some View {
+        VStack(spacing: 10) {
+            ProgressView()
+            Text("正在读取自动转存任务…")
+                .font(.system(size: 12.5))
+                .foregroundColor(Color.palMuted)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 34)
+        .panGlassCard(radius: 22, padding: 14)
+    }
+
+    private var emptyCard: some View {
+        VStack(spacing: 10) {
+            ZStack {
+                Circle()
+                    .fill(LinearGradient(colors: [Color.palBlue.opacity(0.16), Color.palBlueSoft.opacity(0.08)],
+                                         startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .frame(width: 64, height: 64)
+                Image(systemName: "tray")
+                    .font(.system(size: 26, weight: .medium))
+                    .foregroundColor(Color.palBlue.opacity(0.8))
+            }
+            Text("还没有自动转存任务")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundColor(Color.palText)
+            Text("在分享页解析链接后选择「设置定时任务」即可添加。")
+                .font(.system(size: 12))
+                .foregroundColor(Color.palMuted)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 28)
+        .panGlassCard(radius: 22, padding: 14)
     }
 
     private func errorCard(_ text: String) -> some View {
@@ -952,97 +1130,206 @@ struct PanAutoTaskListSheet: View {
                 .foregroundColor(Color.palBlue)
         }
         .padding(12)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.palBad.opacity(0.07)))
+        .background(Color.palBad.opacity(0.07), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(Color.palBad.opacity(0.16), lineWidth: 0.7)
+        )
     }
+
+    // MARK: - 任务卡片
 
     private func taskCard(_ t: PanAutoTask) -> some View {
         let busy = busyID == t.id
         let st = busy ? ("处理中…", Color.palBlue) : taskState(t)
         let enabled = t.enabled ?? true
+        let title = t.name ?? t.title ?? "未命名分享"
         let targetDir = t.dir ?? "/"
         let every = intervalLabel(t.interval ?? 60)
-        var meta = "目标：\(targetDir) · \(every)检查"
-        if enabled, let next = t.next_run, next > 0 {
-            meta += " · 下次 \(shortClock(next))"
-        } else if !enabled {
-            meta += " · 已暂停"
-        }
         let lastMsg = t.last_msg ?? "等待首次检查…"
         let isError = t.last_status == "error"
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 10) {
+        var nextText = "等待首次检查"
+        if enabled, let next = t.next_run, next > 0 {
+            nextText = "下次 " + shortClock(next)
+        } else if !enabled {
+            nextText = "已暂停检查"
+        }
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 11) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color.palBlue.opacity(0.10))
-                        .frame(width: 36, height: 36)
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(LinearGradient(colors: [Color.palBlue.opacity(0.20), Color.palBlueSoft.opacity(0.13)],
+                                             startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .frame(width: 40, height: 40)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(Color.white.opacity(0.85), lineWidth: 0.8)
+                        )
                     Image(systemName: "arrow.triangle.2.circlepath")
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.system(size: 15, weight: .semibold))
                         .foregroundColor(Color.palBlue)
                 }
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(t.name ?? t.title ?? "未命名分享")
-                        .font(.system(size: 13.5, weight: .semibold))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title)
+                        .font(.system(size: 15, weight: .bold))
                         .foregroundColor(Color.palText)
                         .lineLimit(2)
-                    Text(meta)
-                        .font(.system(size: 11))
-                        .foregroundColor(Color.palMuted)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
+                    if let shareTitle = t.title, shareTitle != title, !shareTitle.isEmpty {
+                        Text(shareTitle)
+                            .font(.system(size: 11))
+                            .foregroundColor(Color.palMuted)
+                            .lineLimit(1)
+                    }
                 }
                 Spacer(minLength: 4)
-                Text(st.0)
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundColor(st.1)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(Capsule().fill(st.1.opacity(0.10)))
-                    .fixedSize()
+                statusBadge(st.0, color: st.1)
             }
 
-            Text(lastMsg)
-                .font(.system(size: 11.5))
-                .foregroundColor(isError ? Color.palBad : Color.palMuted)
-                .fixedSize(horizontal: false, vertical: true)
-
-            if let total = t.total_transferred, total > 0 {
-                Text("累计自动转存 \(total) 个文件")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(Color.palOk)
-            }
-
-            HStack(spacing: 8) {
-                actionChip("立即检查", color: Color.palBlue, disabled: busy) {
-                    Task { await runTask(t) }
-                }
-                actionChip(enabled ? "暂停" : "启用",
-                           color: enabled ? Color.palMuted : Color.palBlue,
-                           disabled: busy) {
-                    Task { await toggleTask(t) }
-                }
-                actionChip("删除", color: Color.palBad, disabled: busy) {
-                    deleteTarget = t
-                    showDeleteConfirm = true
-                }
-                if busy {
-                    ProgressView()
-                        .scaleEffect(0.75)
+            HStack(spacing: 9) {
+                Image(systemName: "folder.fill")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(Color.palBlue)
+                    .frame(width: 20)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("保存目录")
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundColor(Color.palMuted)
+                    Text(targetDir)
+                        .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                        .foregroundColor(Color.palText)
+                        .lineLimit(2)
+                        .truncationMode(.middle)
                 }
                 Spacer(minLength: 0)
             }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 9)
+            .background(Color.white.opacity(0.34), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .stroke(Color.white.opacity(0.76), lineWidth: 0.7)
+            )
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 7) {
+                    infoPill(icon: "clock.fill", text: "\(every)检查", color: Color.palBlue)
+                    infoPill(icon: "hourglass", text: nextText, color: enabled ? Color.palMuted : Color.palMuted)
+                    if let total = t.total_transferred, total > 0 {
+                        infoPill(icon: "checkmark.seal.fill", text: "累计 \(total) 个文件", color: Color.palOk)
+                    }
+                    if busy {
+                        ProgressView()
+                            .scaleEffect(0.7)
+                            .tint(st.1)
+                    }
+                }
+            }
+
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: isError ? "exclamationmark.triangle.fill" : "info.circle.fill")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(isError ? Color.palBad : st.1)
+                    .padding(.top, 1)
+                Text(lastMsg)
+                    .font(.system(size: 11.5))
+                    .foregroundColor(isError ? Color.palBad : Color.palMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background((isError ? Color.palBad : st.1).opacity(0.075),
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke((isError ? Color.palBad : st.1).opacity(0.13), lineWidth: 0.6)
+            )
+
+            HStack(spacing: 7) {
+                actionPill("立即检查", icon: "arrow.clockwise", color: Color.palBlue, disabled: busy) {
+                    Task { await runTask(t) }
+                }
+                actionPill("编辑", icon: "square.and.pencil", color: Color(red: 0.37, green: 0.32, blue: 0.85), disabled: busy) {
+                    editTarget = t
+                }
+                actionPill(enabled ? "暂停" : "启用",
+                           icon: enabled ? "pause.fill" : "play.fill",
+                           color: enabled ? Color.palMuted : Color.palOk,
+                           disabled: busy) {
+                    Task { await toggleTask(t) }
+                }
+                Spacer(minLength: 0)
+                iconAction("trash.fill", color: Color.palBad, disabled: busy) {
+                    deleteTarget = t
+                    showDeleteConfirm = true
+                }
+            }
         }
-        .cardBackground(padding: 14)
+        .panGlassCard(radius: 24, padding: 15)
     }
 
-    private func actionChip(_ title: String, color: Color, disabled: Bool,
+    private func statusBadge(_ title: String, color: Color) -> some View {
+        HStack(spacing: 5) {
+            Circle()
+                .fill(color)
+                .frame(width: 5.5, height: 5.5)
+                .shadow(color: color.opacity(0.55), radius: 3)
+            Text(title)
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundColor(color)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
+        .background(color.opacity(0.11), in: Capsule())
+        .overlay(Capsule().stroke(color.opacity(0.18), lineWidth: 0.6))
+        .fixedSize()
+    }
+
+    private func infoPill(icon: String, text: String, color: Color) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: icon)
+                .font(.system(size: 9.5, weight: .semibold))
+            Text(text)
+                .font(.system(size: 10.5, weight: .medium))
+                .lineLimit(1)
+        }
+        .foregroundColor(color)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(color.opacity(0.085), in: Capsule())
+        .overlay(Capsule().stroke(color.opacity(0.12), lineWidth: 0.5))
+    }
+
+    private func actionPill(_ title: String, icon: String, color: Color,
+                            disabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(.system(size: 10, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .lineLimit(1)
+            }
+            .foregroundColor(color)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 7)
+            .background(color.opacity(0.11), in: Capsule())
+            .overlay(Capsule().stroke(color.opacity(0.16), lineWidth: 0.6))
+        }
+        .buttonStyle(CardButtonStyle())
+        .disabled(disabled)
+    }
+
+    private func iconAction(_ icon: String, color: Color, disabled: Bool,
                             action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(title)
-                .font(.system(size: 11.5, weight: .medium))
+            Image(systemName: icon)
+                .font(.system(size: 11.5, weight: .semibold))
                 .foregroundColor(color)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(Capsule().fill(color.opacity(0.10)))
+                .frame(width: 30, height: 30)
+                .background(color.opacity(0.11), in: Circle())
+                .overlay(Circle().stroke(color.opacity(0.16), lineWidth: 0.6))
         }
         .buttonStyle(CardButtonStyle())
         .disabled(disabled)
@@ -1150,6 +1437,397 @@ struct PanAutoTaskListSheet: View {
             errorText = error.localizedDescription
         }
         busyID = nil
+    }
+}
+
+// MARK: - 编辑自动转存任务
+
+struct PanAutoTaskEditSheet: View {
+    @EnvironmentObject var app: AppState
+    @Environment(\.dismiss) private var dismiss
+
+    let task: PanAutoTask
+    var onSaved: () -> Void = {}
+
+    @State private var name: String
+    @State private var url: String
+    @State private var pwd: String
+    @State private var dir: String
+    @State private var interval: Int
+    @State private var enabled: Bool
+    @State private var dirHistory: [String] = []
+    @State private var showDirPicker = false
+    @State private var saving = false
+    @State private var errorText: String?
+
+    private let intervalChoices = [10, 30, 60, 180, 360, 720, 1440]
+
+    init(task: PanAutoTask, onSaved: @escaping () -> Void = {}) {
+        self.task = task
+        self.onSaved = onSaved
+        _name = State(initialValue: task.name ?? task.title ?? "")
+        _url = State(initialValue: task.url ?? "")
+        _pwd = State(initialValue: task.pwd ?? "")
+        _dir = State(initialValue: panNormalizeDir(task.dir ?? "/"))
+        _interval = State(initialValue: task.interval ?? 60)
+        _enabled = State(initialValue: task.enabled ?? true)
+    }
+
+    private var canSave: Bool {
+        !saving && !url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                PanGlassBackdrop()
+                ScrollView {
+                    VStack(spacing: 14) {
+                        editHeader
+                        basicCard
+                        directoryCard
+                        scheduleCard
+                        if let errorText {
+                            errorBanner(errorText)
+                        }
+                        saveButton
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.top, 10)
+                    .padding(.bottom, 24)
+                }
+                .scrollDismissesKeyboard(.interactively)
+            }
+            .navigationTitle("编辑任务")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.ultraThinMaterial, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("取消") { dismiss() }
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundColor(Color.palMuted)
+                }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("保存") {
+                        Task { await save() }
+                    }
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(Color.palBlue)
+                    .disabled(!canSave)
+                }
+            }
+            .sheet(isPresented: $showDirPicker) {
+                PanDirPickerSheet(initialDir: dir) { picked in
+                    dir = panNormalizeDir(picked)
+                }
+                .environmentObject(app)
+            }
+            .task { await loadDirs() }
+        }
+    }
+
+    private var editHeader: some View {
+        HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(LinearGradient(colors: [Color(red: 0.37, green: 0.32, blue: 0.85), Color.palBlue],
+                                         startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .frame(width: 44, height: 44)
+                    .shadow(color: Color.palBlue.opacity(0.25), radius: 8, y: 4)
+                Image(systemName: "square.and.pencil")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundColor(.white)
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text("任务配置")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundColor(Color.palText)
+                Text("修改后保存立即生效，启用状态下会马上检查一次分享")
+                    .font(.system(size: 11))
+                    .foregroundColor(Color.palMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .panGlassCard(radius: 22, padding: 14)
+    }
+
+    private var basicCard: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            sectionTitle(icon: "text.badge.checkmark", title: "任务信息")
+            fieldLabel("任务名称")
+            TextField("例如：X-仙逆", text: $name)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .panGlassField()
+            fieldLabel("分享链接")
+            TextField("粘贴百度网盘分享链接或分享文案", text: $url, axis: .vertical)
+                .lineLimit(2...4)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .panGlassField(minHeight: 54)
+            fieldLabel("提取码（选填）")
+            TextField("4 位提取码", text: $pwd)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .font(.system(size: 13.5, weight: .medium, design: .monospaced))
+                .panGlassField()
+                .onChange(of: pwd) { value in
+                    if value.count > 4 { pwd = String(value.prefix(4)) }
+                }
+        }
+        .panGlassCard(radius: 22, padding: 15)
+    }
+
+    private var directoryCard: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            sectionTitle(icon: "folder.fill", title: "转存目录")
+            Button {
+                showDirPicker = true
+            } label: {
+                HStack(spacing: 11) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(Color.palBlue.opacity(0.12))
+                            .frame(width: 36, height: 36)
+                        Image(systemName: "folder.fill")
+                            .font(.system(size: 14))
+                            .foregroundColor(Color.palBlue)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(panDirName(dir))
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundColor(Color.palText)
+                            .lineLimit(1)
+                        Text(panNormalizeDir(dir))
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundColor(Color.palMuted)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    Spacer(minLength: 4)
+                    Text("更改")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(Color.palBlue)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(Color.palLine)
+                }
+                .padding(11)
+                .background(Color.white.opacity(0.46), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(Color.white.opacity(0.86), lineWidth: 0.8)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+            .buttonStyle(CardButtonStyle())
+
+            if !dirHistory.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        editDirChip("根目录", "/")
+                        ForEach(dirHistory, id: \.self) { p in
+                            editDirChip(p, p)
+                        }
+                    }
+                }
+            }
+            Text("自动转存只保存分享里的文件，不转存文件夹。")
+                .font(.system(size: 11))
+                .foregroundColor(Color.palMuted)
+        }
+        .panGlassCard(radius: 22, padding: 15)
+    }
+
+    private var scheduleCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionTitle(icon: "clock.arrow.circlepath", title: "检查设置")
+            fieldLabel("检查间隔")
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(intervalChoices, id: \.self) { m in
+                        editIntervalChip(m)
+                    }
+                }
+            }
+            Divider().overlay(Color.white.opacity(0.7))
+            Toggle(isOn: $enabled) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("启用自动检查")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(Color.palText)
+                    Text("关闭后任务保留，但不再按间隔自动检查")
+                        .font(.system(size: 11))
+                        .foregroundColor(Color.palMuted)
+                }
+            }
+            .tint(Color.palBlue)
+        }
+        .panGlassCard(radius: 22, padding: 15)
+    }
+
+    private func sectionTitle(icon: String, title: String) -> some View {
+        HStack(spacing: 7) {
+            Image(systemName: icon)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(Color.palBlue)
+            Text(title)
+                .font(.system(size: 13.5, weight: .bold))
+                .foregroundColor(Color.palText)
+        }
+    }
+
+    private func fieldLabel(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 11.5, weight: .semibold))
+            .foregroundColor(Color.palMuted)
+    }
+
+    private func editDirChip(_ title: String, _ path: String) -> some View {
+        let active = panNormalizeDir(dir) == panNormalizeDir(path)
+        return Button {
+            dir = panNormalizeDir(path)
+        } label: {
+            Text(title)
+                .font(.system(size: 11.5, weight: .medium))
+                .lineLimit(1)
+                .foregroundColor(active ? Color.white : Color.palBlue)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(Capsule().fill(active ? Color.palBlue : Color.palBlue.opacity(0.10)))
+        }
+        .buttonStyle(CardButtonStyle())
+    }
+
+    private func editIntervalChip(_ m: Int) -> some View {
+        let active = interval == m
+        return Button {
+            interval = m
+        } label: {
+            Text(intervalLabel(m))
+                .font(.system(size: 11.5, weight: .medium))
+                .lineLimit(1)
+                .foregroundColor(active ? Color.white : Color.palBlue)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(Capsule().fill(active ? Color.palBlue : Color.palBlue.opacity(0.10)))
+        }
+        .buttonStyle(CardButtonStyle())
+    }
+
+    private func errorBanner(_ text: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 12))
+                .foregroundColor(Color.palBad)
+            Text(text)
+                .font(.system(size: 12))
+                .foregroundColor(Color.palBad)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(11)
+        .background(Color.palBad.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(Color.palBad.opacity(0.16), lineWidth: 0.7)
+        )
+    }
+
+    private var saveButton: some View {
+        Button {
+            Task { await save() }
+        } label: {
+            HStack(spacing: 7) {
+                if saving {
+                    ProgressView()
+                        .scaleEffect(0.75)
+                        .tint(.white)
+                } else {
+                    Image(systemName: "checkmark.seal.fill")
+                        .font(.system(size: 14, weight: .semibold))
+                }
+                Text(saving ? "正在保存…" : "保存修改")
+                    .font(.system(size: 14.5, weight: .semibold))
+            }
+            .foregroundColor(.white)
+            .frame(maxWidth: .infinity)
+            .frame(height: 50)
+            .background(
+                LinearGradient(colors: [Color.palBlue, Color.palBlueSoft],
+                               startPoint: .leading, endPoint: .trailing),
+                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+            )
+            .shadow(color: Color.palBlue.opacity(0.30), radius: 14, x: 0, y: 7)
+            .opacity(canSave ? 1 : 0.55)
+        }
+        .buttonStyle(CardButtonStyle())
+        .disabled(!canSave)
+    }
+
+    private func intervalLabel(_ m: Int) -> String {
+        if m >= 1440 && m % 1440 == 0 { return "每 \(m / 1440) 天" }
+        if m >= 60 && m % 60 == 0 { return "每 \(m / 60) 小时" }
+        return "每 \(m) 分钟"
+    }
+
+    private func loadDirs() async {
+        guard let api = app.api else { return }
+        do {
+            let r = try await api.panShareDirs()
+            if r.ok == true {
+                var out: [String] = []
+                for raw in r.dirs ?? [] {
+                    let p = panNormalizeDir(raw)
+                    if p != "/" && !out.contains(p) { out.append(p) }
+                }
+                dirHistory = Array(out.prefix(12))
+            }
+        } catch {
+            // 历史目录加载失败不影响手动选择目录
+        }
+    }
+
+    private func save() async {
+        guard !saving else { return }
+        let api: PalAPI
+        if let a = app.api {
+            api = a
+        } else {
+            errorText = "还没有连接 NAS，请先在设置里配置服务器。"
+            return
+        }
+        let trimmedURL = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedURL.isEmpty else {
+            errorText = "请填写分享链接"
+            return
+        }
+        saving = true
+        errorText = nil
+        do {
+            let r = try await api.panAutoSave(
+                id: task.id,
+                url: trimmedURL,
+                pwd: pwd.trimmingCharacters(in: .whitespacesAndNewlines),
+                dir: panNormalizeDir(dir),
+                name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+                interval: interval,
+                enabled: enabled
+            )
+            if r.ok == true {
+                saving = false
+                onSaved()
+                dismiss()
+            } else {
+                errorText = r.error ?? "保存修改失败，请稍后重试"
+                saving = false
+            }
+        } catch {
+            errorText = error.localizedDescription
+            saving = false
+        }
     }
 }
 
