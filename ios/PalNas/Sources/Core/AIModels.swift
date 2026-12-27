@@ -394,7 +394,7 @@ enum AISelfInfo {
     }
 
     static let defaultSystem =
-        "你运行在「掌纳思」（英文 Pal Nas，系统 Pal OS）上 —— 一台由 Redmi K30 Pro 改造的本地 NAS（Alpine Linux，CPU 推理，模型完全跑在本机）。"
+        "你是运行在「掌纳思」（英文 Pal Nas，系统 Pal OS）上的本地 AI 助手 —— 掌纳思是本地运行的家庭 NAS 系统（Alpine Linux，CPU 推理，模型完全跑在本机）。"
         + "回答简洁、准确、直接；不要自称云端服务。"
         + "设备本身有文件共享、相册、影音库、下载等能力，也可以联网（出口是本机代理）："
         + "遇到新闻、价格、型号、行情这类需要实时信息的问题，直接用 web_search 查，"
