@@ -598,6 +598,18 @@ struct PalAPI {
         return try await post(PanStarted.self, .pan, "/api/download", ["items": items])
     }
 
+    /// 解析百度网盘分享链接；失败时服务端也会返回 200 + ok=false，方便直接展示 error
+    func panShareInspect(url: String, pwd: String) async throws -> PanShareInspect {
+        try await post(PanShareInspect.self, .pan, "/api/share/inspect",
+                       ["url": url, "pwd": pwd], timeout: 40)
+    }
+
+    /// 把已解析的分享根目录内容转存到指定网盘目录
+    func panShareTransfer(token: String, dir: String) async throws -> PanShareTransfer {
+        try await post(PanShareTransfer.self, .pan, "/api/share/transfer",
+                       ["share_token": token, "dir": dir], timeout: 90)
+    }
+
     // MARK: - 网盘配置（palpan，与网页端「凭证 → 扫码 → 浏览」三步同一组接口）
 
     func panSaveConfig(id: String, secret: String) async throws -> PanConfigSaved {

@@ -444,6 +444,29 @@ struct PanStarted: Decodable {
     var ids: [Int]?
 }
 
+/// POST /api/share/inspect
+struct PanShareInspect: Decodable {
+    var ok: Bool?
+    var share_token: String?
+    var title: String?
+    var files: [PanFile]?
+    var total: Int?
+    var dir_suggest: String?
+    var error: String?
+    var code: String?
+}
+
+/// POST /api/share/transfer
+struct PanShareTransfer: Decodable {
+    var ok: Bool?
+    var dir: String?
+    var title: String?
+    var count: Int?
+    var msg: String?
+    var error: String?
+    var code: String?
+}
+
 /// /api/play/<id> 的返回：告诉客户端这条片子能不能直接喂 AVPlayer，
 /// 还是需要服务端先换壳（remux）/ 重编码（transcode）
 struct PlayInfo: Decodable {
