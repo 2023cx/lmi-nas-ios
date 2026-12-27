@@ -17,7 +17,9 @@ struct PanShareSheet: View {
     @State private var link = ""
     @State private var pwd = ""
     @State private var name = ""
-    @State private var dir = "/掌纳思转存"
+    @State private var dir = "/"
+    @State private var dirHistory: [String] = []
+    @State private var dirTouched = false
     @State private var interval = 60
     @State private var inspecting = false
     @State private var submitting = false
@@ -104,6 +106,7 @@ struct PanShareSheet: View {
             .sheet(isPresented: $showDirPicker) {
                 PanDirPickerSheet(initialDir: dir) { picked in
                     dir = panNormalizeDir(picked)
+                    dirTouched = true
                 }
                 .environmentObject(app)
             }
@@ -112,6 +115,9 @@ struct PanShareSheet: View {
                     onDone()
                 }
                 .environmentObject(app)
+            }
+            .task {
+                await loadDirHistory()
             }
         }
     }
@@ -430,11 +436,7 @@ struct PanShareSheet: View {
 
             directoryPickerButton
 
-            HStack(spacing: 8) {
-                quickDirChip("根目录", "/")
-                quickDirChip("掌纳思转存", "/掌纳思转存")
-                Spacer(minLength: 0)
-            }
+            dirQuickChips
 
             Text("目标：\(panNormalizeDir(dir))")
                 .font(.system(size: 11, design: .monospaced))
@@ -458,18 +460,14 @@ struct PanShareSheet: View {
             Text("设置定时任务")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundColor(Color.palText)
-            Text("保存后 NAS 会按间隔检查分享更新，只转存新增文件，已转存过的自动跳过。")
+            Text("保存后 NAS 会按间隔检查分享更新，只转存分享里的新增文件，不转存文件夹，已转存过的自动跳过。")
                 .font(.system(size: 11.5))
                 .foregroundColor(Color.palMuted)
                 .fixedSize(horizontal: false, vertical: true)
 
             directoryPickerButton
 
-            HStack(spacing: 8) {
-                quickDirChip("根目录", "/")
-                quickDirChip("掌纳思转存", "/掌纳思转存")
-                Spacer(minLength: 0)
-            }
+            dirQuickChips
 
             Text("检查间隔")
                 .font(.system(size: 12.5, weight: .semibold))
@@ -546,13 +544,26 @@ struct PanShareSheet: View {
         .buttonStyle(CardButtonStyle())
     }
 
+    private var dirQuickChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                quickDirChip("根目录", "/")
+                ForEach(dirHistory, id: \.self) { p in
+                    quickDirChip(p, p)
+                }
+            }
+        }
+    }
+
     private func quickDirChip(_ title: String, _ path: String) -> some View {
         let active = panNormalizeDir(dir) == panNormalizeDir(path)
         return Button {
             dir = panNormalizeDir(path)
+            dirTouched = true
         } label: {
             Text(title)
                 .font(.system(size: 11.5, weight: .medium))
+                .lineLimit(1)
                 .foregroundColor(active ? Color.white : Color.palBlue)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
@@ -674,11 +685,38 @@ struct PanShareSheet: View {
         messageIsError = isError
     }
 
+    private func mergeDirHistory(_ dirs: [String]) {
+        var merged: [String] = []
+        for raw in dirs + dirHistory {
+            let p = panNormalizeDir(raw)
+            if p != "/" && !merged.contains(p) {
+                merged.append(p)
+            }
+        }
+        dirHistory = Array(merged.prefix(12))
+    }
+
+    private func loadDirHistory() async {
+        guard let api = app.api else { return }
+        do {
+            let r = try await api.panShareDirs()
+            if r.ok == true {
+                mergeDirHistory(r.dirs ?? [])
+                if !dirTouched {
+                    dir = panNormalizeDir(dirHistory.first ?? "/")
+                }
+            }
+        } catch {
+            // 历史目录不是关键数据，加载失败时保留根目录可用
+        }
+    }
+
     private func resetForAnother() {
         link = ""
         pwd = ""
         name = ""
-        dir = "/掌纳思转存"
+        dir = panNormalizeDir(dirHistory.first ?? "/")
+        dirTouched = false
         interval = 60
         result = nil
         directResult = nil
@@ -712,8 +750,9 @@ struct PanShareSheet: View {
                     setMessage("分享里没有可转存的文件", true)
                 } else {
                     result = r
-                    if dir.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        dir = panNormalizeDir(r.dir_suggest ?? "/掌纳思转存")
+                    if let dirs = r.dirs { mergeDirHistory(dirs) }
+                    if !dirTouched {
+                        dir = panNormalizeDir(r.dir_suggest ?? dirHistory.first ?? "/")
                     }
                     showChoice = true
                 }
@@ -746,6 +785,7 @@ struct PanShareSheet: View {
                 result = nil
                 message = nil
                 flow = .success
+                await loadDirHistory()
                 onDone()
             } else {
                 setMessage(t.error ?? "转存失败，请稍后重试", true)
@@ -787,6 +827,7 @@ struct PanShareSheet: View {
                 result = nil
                 message = nil
                 flow = .success
+                await loadDirHistory()
                 onDone()
             } else {
                 setMessage(r.error ?? "创建自动转存任务失败，请稍后重试", true)
@@ -918,7 +959,7 @@ struct PanAutoTaskListSheet: View {
         let busy = busyID == t.id
         let st = busy ? ("处理中…", Color.palBlue) : taskState(t)
         let enabled = t.enabled ?? true
-        let targetDir = t.dir ?? "/掌纳思转存"
+        let targetDir = t.dir ?? "/"
         let every = intervalLabel(t.interval ?? 60)
         var meta = "目标：\(targetDir) · \(every)检查"
         if enabled, let next = t.next_run, next > 0 {

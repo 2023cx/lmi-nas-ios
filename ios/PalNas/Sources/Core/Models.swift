@@ -452,8 +452,16 @@ struct PanShareInspect: Decodable {
     var files: [PanFile]?
     var total: Int?
     var dir_suggest: String?
+    var dirs: [String]?
     var error: String?
     var code: String?
+}
+
+/// GET /api/share/dirs：历史转存目录 + 自动转存任务目标目录
+struct PanShareDirs: Decodable {
+    var ok: Bool?
+    var dirs: [String]?
+    var error: String?
 }
 
 /// POST /api/share/transfer

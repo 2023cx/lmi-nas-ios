@@ -604,6 +604,11 @@ struct PalAPI {
                        ["url": url, "pwd": pwd], timeout: 40)
     }
 
+    /// 历史转存目录与自动转存任务目标目录（快捷目录按钮）
+    func panShareDirs() async throws -> PanShareDirs {
+        try await get(PanShareDirs.self, .pan, "/api/share/dirs")
+    }
+
     /// 把已解析的分享根目录内容转存到指定网盘目录
     func panShareTransfer(token: String, dir: String) async throws -> PanShareTransfer {
         try await post(PanShareTransfer.self, .pan, "/api/share/transfer",
