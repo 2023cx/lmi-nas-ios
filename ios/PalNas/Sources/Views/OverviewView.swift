@@ -159,7 +159,10 @@ struct OverviewView: View {
                 Divider().frame(height: 36)
                 stat("电量", s.battery?.cap.map { "\($0)%" } ?? "—", "battery.100", .mint)
                 Divider().frame(height: 36)
-                stat("充电", s.battery?.power_w.map { String(format: "%.1fW", $0) } ?? "—", "bolt", .indigo)
+                let charging = (s.battery?.status ?? "").caseInsensitiveCompare("Charging") == .orderedSame
+                stat(charging ? "充电" : "放电",
+                     s.battery?.power_w.map { String(format: "%.1fW", $0) } ?? "—",
+                     "bolt", charging ? .indigo : .palMuted)
             }
             .padding(.horizontal, -7)
         }
