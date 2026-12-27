@@ -1,11 +1,18 @@
 import SwiftUI
 import UIKit
 
-/// 百度网盘自动转存：粘贴分享链接 → 解析预览 → 选择保存目录和检查间隔 → 后台定时追更。
+/// 百度网盘分享转存：分步流程 —— 粘贴链接 → 解析弹窗确认内容 → 选择直接转存或设置定时任务。
 struct PanShareSheet: View {
     @EnvironmentObject var app: AppState
     @Environment(\.dismiss) private var dismiss
     var onDone: () -> Void
+
+    enum FlowStep: Equatable {
+        case input
+        case direct
+        case auto
+        case success
+    }
 
     @State private var link = ""
     @State private var pwd = ""
@@ -13,17 +20,17 @@ struct PanShareSheet: View {
     @State private var dir = "/掌纳思转存"
     @State private var interval = 60
     @State private var inspecting = false
-    @State private var creating = false
+    @State private var submitting = false
     @State private var result: PanShareInspect?
+    @State private var flow: FlowStep = .input
+    @State private var showChoice = false
+    @State private var showDirPicker = false
+    @State private var showTaskList = false
     @State private var message: String?
     @State private var messageIsError = false
-    @State private var showDirPicker = false
-    @State private var tasks: [PanAutoTask] = []
-    @State private var loadingTasks = false
-    @State private var tasksError: String?
-    @State private var busyTaskID: String?
-    @State private var deleteTarget: PanAutoTask?
-    @State private var showDeleteConfirm = false
+    @State private var directResult: PanShareTransfer?
+    @State private var autoResult: PanAutoTask?
+    @State private var autoInterval = 60
 
     private let intervalChoices = [10, 30, 60, 360, 1440]
 
@@ -32,15 +39,31 @@ struct PanShareSheet: View {
             ScrollView {
                 VStack(spacing: 14) {
                     heroCard
-                    inputCard
-                    if let r = result, r.ok == true {
-                        resultCard(r)
+                    switch flow {
+                    case .input:
+                        inputCard
+                        if let message {
+                            messageBanner
+                        }
+                    case .direct:
+                        if let r = result {
+                            shareSummaryCard(r)
+                            directCard
+                        }
+                        if let message {
+                            messageBanner
+                        }
+                    case .auto:
+                        if let r = result {
+                            shareSummaryCard(r)
+                            autoOptionsCard
+                        }
+                        if let message {
+                            messageBanner
+                        }
+                    case .success:
+                        successCard
                     }
-                    optionsCard
-                    if let message {
-                        messageBanner
-                    }
-                    tasksSection
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 12)
@@ -48,14 +71,34 @@ struct PanShareSheet: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .background(Color.palBg.ignoresSafeArea())
-            .navigationTitle("自动转存")
+            .navigationTitle("分享转存")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    Button("完成") {
-                        onDone()
+                    Button(flow == .input ? "取消" : "完成") {
+                        if flow != .input {
+                            onDone()
+                        }
                         dismiss()
                     }
+                }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button {
+                        showTaskList = true
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "clock.arrow.circlepath")
+                            Text("任务")
+                        }
+                        .font(.system(size: 13, weight: .medium))
+                    }
+                    .accessibilityLabel("自动转存任务")
+                }
+            }
+            .sheet(isPresented: $showChoice) {
+                if let r = result {
+                    choiceSheet(r)
+                        .environmentObject(app)
                 }
             }
             .sheet(isPresented: $showDirPicker) {
@@ -64,27 +107,29 @@ struct PanShareSheet: View {
                 }
                 .environmentObject(app)
             }
-            .task {
-                await loadTasks()
-                while !Task.isCancelled {
-                    try? await Task.sleep(nanoseconds: 2_500_000_000)
-                    await loadTasks(silent: true)
+            .sheet(isPresented: $showTaskList) {
+                PanAutoTaskListSheet {
+                    onDone()
                 }
-            }
-            .alert("删除自动转存任务？", isPresented: $showDeleteConfirm) {
-                Button("取消", role: .cancel) { deleteTarget = nil }
-                Button("删除", role: .destructive) {
-                    if let t = deleteTarget {
-                        Task { await removeTask(t) }
-                    }
-                }
-            } message: {
-                Text("只删除定时追更任务，已经转存到网盘的文件不会被删除。")
+                .environmentObject(app)
             }
         }
     }
 
     // MARK: - 顶部说明
+
+    private var heroSubtitle: String {
+        switch flow {
+        case .input:
+            return "粘贴分享链接并解析，然后选择直接转存或设置定时任务"
+        case .direct:
+            return "确认保存目录，只执行这一次转存"
+        case .auto:
+            return "设置保存目录和检查间隔，NAS 后台自动追更新增文件"
+        case .success:
+            return "处理完成"
+        }
+    }
 
     private var heroCard: some View {
         ZStack(alignment: .leading) {
@@ -96,15 +141,15 @@ struct PanShareSheet: View {
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
                         .fill(Color.white.opacity(0.18))
                         .frame(width: 48, height: 48)
-                    Image(systemName: "arrow.triangle.2.circlepath")
+                    Image(systemName: "link.badge.plus")
                         .font(.system(size: 21, weight: .semibold))
                         .foregroundColor(.white)
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("百度网盘自动转存")
+                    Text("百度网盘分享")
                         .font(.system(size: 17, weight: .bold))
                         .foregroundColor(.white)
-                    Text("保存一次分享链接和目标目录，NAS 会定时检查更新，只转存新增文件，已转存过的自动跳过")
+                    Text(heroSubtitle)
                         .font(.system(size: 12))
                         .foregroundColor(.white.opacity(0.86))
                         .fixedSize(horizontal: false, vertical: true)
@@ -117,7 +162,7 @@ struct PanShareSheet: View {
         .shadow(color: Color.palBlue.opacity(0.22), radius: 12, y: 6)
     }
 
-    // MARK: - 输入区
+    // MARK: - 第一步：输入链接
 
     private var canInspect: Bool {
         !inspecting && !link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -125,7 +170,7 @@ struct PanShareSheet: View {
 
     private var inputCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("新建自动转存任务")
+            Text("粘贴分享链接")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundColor(Color.palText)
 
@@ -191,8 +236,7 @@ struct PanShareSheet: View {
             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.palField))
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.palLine, lineWidth: 0.8))
 
-            PillButton(title: result == nil ? "解析分享链接" : "重新解析分享链接",
-                       primary: true, busy: inspecting) {
+            PillButton(title: "解析分享链接", primary: true, busy: inspecting) {
                 Task { await inspect() }
             }
             .opacity(inspecting ? 0.72 : (canInspect ? 1 : 0.55))
@@ -224,116 +268,202 @@ struct PanShareSheet: View {
         )
     }
 
-    // MARK: - 解析结果
+    // MARK: - 解析结果弹窗
 
-    private func resultCard(_ r: PanShareInspect) -> some View {
+    private func choiceSheet(_ r: PanShareInspect) -> some View {
         let files = r.files ?? []
         let shown = Array(files.prefix(8))
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 10) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color.palBlue.opacity(0.10))
-                        .frame(width: 38, height: 38)
-                    Image(systemName: "shippingbox.fill")
-                        .font(.system(size: 15))
-                        .foregroundColor(Color.palBlue)
-                }
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(r.title ?? "百度网盘分享")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(Color.palText)
-                        .lineLimit(2)
-                    Text("解析成功 · 根目录共 \(r.total ?? files.count) 项")
-                        .font(.system(size: 11.5))
-                        .foregroundColor(Color.palOk)
-                }
-                Spacer(minLength: 0)
-            }
+        return NavigationStack {
+            ScrollView {
+                VStack(spacing: 14) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack(alignment: .top, spacing: 10) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(Color.palBlue.opacity(0.10))
+                                    .frame(width: 40, height: 40)
+                                Image(systemName: "shippingbox.fill")
+                                    .font(.system(size: 16))
+                                    .foregroundColor(Color.palBlue)
+                            }
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(r.title ?? "百度网盘分享")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundColor(Color.palText)
+                                    .lineLimit(2)
+                                Text("识别成功 · 根目录共 \(r.total ?? files.count) 项")
+                                    .font(.system(size: 11.5))
+                                    .foregroundColor(Color.palOk)
+                            }
+                            Spacer(minLength: 0)
+                        }
 
-            if !shown.isEmpty {
-                VStack(spacing: 0) {
-                    ForEach(shown) { f in
-                        HStack(spacing: 9) {
-                            Image(systemName: f.isDir ? "folder.fill" : "doc.fill")
-                                .font(.system(size: 13))
-                                .foregroundColor(f.isDir ? Color.palBlue : Color.palMuted)
-                                .frame(width: 22)
-                            Text(f.name ?? "未命名")
-                                .font(.system(size: 12.5))
-                                .foregroundColor(Color.palText)
-                                .lineLimit(1)
-                            Spacer(minLength: 4)
-                            Text(f.isDir ? "文件夹" : Fmt.bytes(f.size))
+                        if !shown.isEmpty {
+                            VStack(spacing: 0) {
+                                ForEach(shown) { f in
+                                    HStack(spacing: 9) {
+                                        Image(systemName: f.isDir ? "folder.fill" : "doc.fill")
+                                            .font(.system(size: 13))
+                                            .foregroundColor(f.isDir ? Color.palBlue : Color.palMuted)
+                                            .frame(width: 22)
+                                        Text(f.name ?? "未命名")
+                                            .font(.system(size: 12.5))
+                                            .foregroundColor(Color.palText)
+                                            .lineLimit(1)
+                                        Spacer(minLength: 4)
+                                        Text(f.isDir ? "文件夹" : Fmt.bytes(f.size))
+                                            .font(.system(size: 11))
+                                            .foregroundColor(Color.palMuted)
+                                    }
+                                    .padding(.vertical, 7)
+                                    if f.id != (shown.last?.id ?? -1) {
+                                        Divider().overlay(Color.palLine)
+                                    }
+                                }
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 2)
+                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.palField))
+                        }
+
+                        if files.count > shown.count {
+                            Text("还有 \(files.count - shown.count) 项未展开，转存时会一并处理")
                                 .font(.system(size: 11))
                                 .foregroundColor(Color.palMuted)
                         }
-                        .padding(.vertical, 7)
-                        if f.id != (shown.last?.id ?? -1) {
-                            Divider().overlay(Color.palLine)
+                    }
+                    .cardBackground(padding: 14)
+
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("你想怎么处理这个分享？")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(Color.palText)
+
+                        PillButton(title: "直接转存", primary: true) {
+                            showChoice = false
+                            chooseFlow(.direct)
                         }
+                        PillButton(title: "设置定时任务", primary: false) {
+                            showChoice = false
+                            chooseFlow(.auto)
+                        }
+
+                        Button {
+                            showChoice = false
+                        } label: {
+                            Text("取消，返回修改链接")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundColor(Color.palMuted)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 6)
+                        }
+                        .buttonStyle(CardButtonStyle())
+                    }
+                    .cardBackground(padding: 14)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+            }
+            .background(Color.palBg.ignoresSafeArea())
+            .navigationTitle("识别到分享内容")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("取消") {
+                        showChoice = false
                     }
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 2)
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.palField))
             }
+        }
+    }
 
-            if files.count > shown.count {
-                Text("还有 \(files.count - shown.count) 项未在预览中展开，创建后会在后台递归展开并转存")
-                    .font(.system(size: 11))
-                    .foregroundColor(Color.palMuted)
-                    .fixedSize(horizontal: false, vertical: true)
+    private func chooseFlow(_ step: FlowStep) {
+        message = nil
+        messageIsError = false
+        flow = step
+    }
+
+    // MARK: - 分享摘要
+
+    private func shareSummaryCard(_ r: PanShareInspect) -> some View {
+        let files = r.files ?? []
+        return HStack(alignment: .top, spacing: 10) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color.palBlue.opacity(0.10))
+                    .frame(width: 38, height: 38)
+                Image(systemName: "shippingbox.fill")
+                    .font(.system(size: 15))
+                    .foregroundColor(Color.palBlue)
             }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(r.title ?? "百度网盘分享")
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundColor(Color.palText)
+                    .lineLimit(2)
+                Text("已识别 · 根目录共 \(r.total ?? files.count) 项")
+                    .font(.system(size: 11.5))
+                    .foregroundColor(Color.palOk)
+            }
+            Spacer(minLength: 0)
+            Button("重新选择") {
+                message = nil
+                showChoice = true
+            }
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundColor(Color.palBlue)
+            .buttonStyle(CardButtonStyle())
         }
         .cardBackground(padding: 14)
     }
 
-    // MARK: - 目录与检查设置
+    // MARK: - 第二步 A：直接转存
 
-    private var optionsCard: some View {
+    private var directCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("保存与检查设置")
+            Text("直接转存")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundColor(Color.palText)
+            Text("只执行这一次转存，不会创建定时任务。")
+                .font(.system(size: 11.5))
+                .foregroundColor(Color.palMuted)
 
-            Button {
-                showDirPicker = true
-            } label: {
-                HStack(spacing: 11) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .fill(Color.palBlue.opacity(0.10))
-                            .frame(width: 36, height: 36)
-                        Image(systemName: "folder.fill")
-                            .font(.system(size: 15))
-                            .foregroundColor(Color.palBlue)
-                    }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(panDirName(dir))
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundColor(Color.palText)
-                            .lineLimit(1)
-                        Text(dir)
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundColor(Color.palMuted)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                    Spacer(minLength: 4)
-                    Text("更改")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(Color.palBlue)
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(Color.palLine)
-                }
-                .padding(11)
-                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.palField))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.palLine, lineWidth: 0.8))
-                .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            directoryPickerButton
+
+            HStack(spacing: 8) {
+                quickDirChip("根目录", "/")
+                quickDirChip("掌纳思转存", "/掌纳思转存")
+                Spacer(minLength: 0)
             }
-            .buttonStyle(CardButtonStyle())
+
+            Text("目标：\(panNormalizeDir(dir))")
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundColor(Color.palMuted)
+                .lineLimit(1)
+                .truncationMode(.middle)
+
+            PillButton(title: "确认直接转存", primary: true, busy: submitting) {
+                Task { await directTransfer() }
+            }
+            .opacity(submitting ? 0.72 : 1)
+            .disabled(submitting)
+        }
+        .cardBackground(padding: 14)
+    }
+
+    // MARK: - 第二步 B：设置定时任务
+
+    private var autoOptionsCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("设置定时任务")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(Color.palText)
+            Text("保存后 NAS 会按间隔检查分享更新，只转存新增文件，已转存过的自动跳过。")
+                .font(.system(size: 11.5))
+                .foregroundColor(Color.palMuted)
+                .fixedSize(horizontal: false, vertical: true)
+
+            directoryPickerButton
 
             HStack(spacing: 8) {
                 quickDirChip("根目录", "/")
@@ -361,27 +491,59 @@ struct PanShareSheet: View {
                 .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.palField))
                 .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.palLine, lineWidth: 0.8))
 
-            if result != nil {
-                Divider().overlay(Color.palLine)
-                PillButton(title: "开启自动转存", primary: true, busy: creating) {
-                    Task { await createTask() }
-                }
-                .opacity(creating ? 0.72 : 1)
-                .disabled(creating)
+            Text("目标：\(panNormalizeDir(dir)) · \(intervalLabel(interval))检查一次")
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundColor(Color.palMuted)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
 
-                Text("目标：\(panNormalizeDir(dir)) · \(intervalLabel(interval))检查一次")
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundColor(Color.palMuted)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else {
-                Text("先点「解析分享链接」确认内容，再在这里开启自动转存。")
-                    .font(.system(size: 11.5))
-                    .foregroundColor(Color.palMuted)
-                    .fixedSize(horizontal: false, vertical: true)
+            PillButton(title: "开启自动转存", primary: true, busy: submitting) {
+                Task { await createAutoTask() }
             }
+            .opacity(submitting ? 0.72 : 1)
+            .disabled(submitting)
         }
         .cardBackground(padding: 14)
+    }
+
+    private var directoryPickerButton: some View {
+        Button {
+            showDirPicker = true
+        } label: {
+            HStack(spacing: 11) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(Color.palBlue.opacity(0.10))
+                        .frame(width: 36, height: 36)
+                    Image(systemName: "folder.fill")
+                        .font(.system(size: 15))
+                        .foregroundColor(Color.palBlue)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(panDirName(dir))
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundColor(Color.palText)
+                        .lineLimit(1)
+                    Text(dir)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundColor(Color.palMuted)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Spacer(minLength: 4)
+                Text("更改")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(Color.palBlue)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(Color.palLine)
+            }
+            .padding(11)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.palField))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.palLine, lineWidth: 0.8))
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(CardButtonStyle())
     }
 
     private func quickDirChip(_ title: String, _ path: String) -> some View {
@@ -414,87 +576,346 @@ struct PanShareSheet: View {
         .buttonStyle(CardButtonStyle())
     }
 
-    // MARK: - 任务列表
+    // MARK: - 完成页
 
-    private var tasksSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Label("自动转存任务", systemImage: "arrow.triangle.2.circlepath")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(Color.palText)
-                Text("\(tasks.count)")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(Color.palBlue)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(Capsule().fill(Color.palBlue.opacity(0.10)))
-                Spacer(minLength: 0)
-                Button {
-                    Task { await loadTasks() }
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(Color.palBlue)
-                        .frame(width: 30, height: 30)
-                        .background(Circle().fill(Color.palField))
+    @ViewBuilder
+    private var successCard: some View {
+        if let d = directResult {
+            VStack(spacing: 14) {
+                successHeader(title: "转存完成", subtitle: d.msg ?? "已转存到 \(d.dir ?? panNormalizeDir(dir))", icon: "checkmark.circle.fill", color: Color.palOk)
+                VStack(spacing: 0) {
+                    successInfoRow(icon: "folder.fill", label: "保存位置", value: d.dir ?? panNormalizeDir(dir))
+                    Divider().overlay(Color.palLine)
+                    successInfoRow(icon: "doc.on.doc.fill", label: "转存数量", value: "\(d.count ?? 0) 项")
                 }
-                .buttonStyle(CardButtonStyle())
-                .disabled(loadingTasks)
+                .padding(.horizontal, 12)
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.palField))
+                successActions
             }
+            .cardBackground(padding: 16)
+        } else if let a = autoResult {
+            VStack(spacing: 14) {
+                successHeader(title: "自动转存已开启", subtitle: "后台正在执行首次检查，结果可以在「自动转存任务」里查看", icon: "checkmark.circle.fill", color: Color.palBlue)
+                VStack(spacing: 0) {
+                    successInfoRow(icon: "shippingbox.fill", label: "任务名称", value: a.name ?? a.title ?? "百度网盘分享")
+                    Divider().overlay(Color.palLine)
+                    successInfoRow(icon: "folder.fill", label: "保存位置", value: a.dir ?? panNormalizeDir(dir))
+                    Divider().overlay(Color.palLine)
+                    successInfoRow(icon: "timer", label: "检查间隔", value: intervalLabel(autoInterval))
+                }
+                .padding(.horizontal, 12)
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.palField))
+                successActions
+            }
+            .cardBackground(padding: 16)
+        } else {
+            Text("已完成")
+                .font(.system(size: 13))
+                .foregroundColor(Color.palMuted)
+                .cardBackground(padding: 14)
+        }
+    }
 
-            if loadingTasks && tasks.isEmpty {
-                VStack(spacing: 10) {
-                    ProgressView()
-                    Text("正在读取自动转存任务…")
-                        .font(.system(size: 12.5))
-                        .foregroundColor(Color.palMuted)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 28)
-                .cardBackground(padding: 14)
-            } else if let err = tasksError, tasks.isEmpty {
-                HStack(alignment: .top, spacing: 9) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 13))
-                        .foregroundColor(Color.palBad)
-                    Text(err)
-                        .font(.system(size: 12.5))
-                        .foregroundColor(Color.palBad)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
-                    Button("重试") { Task { await loadTasks() } }
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(Color.palBlue)
-                }
-                .padding(12)
-                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.palBad.opacity(0.07)))
-            } else if tasks.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "tray")
-                        .font(.system(size: 26))
-                        .foregroundColor(Color.palMuted.opacity(0.55))
-                    Text("还没有自动转存任务")
-                        .font(.system(size: 13.5, weight: .medium))
-                        .foregroundColor(Color.palText)
-                    Text("在上面粘贴分享链接并开启后，任务会保存在 NAS 上，重启也不会丢失。")
-                        .font(.system(size: 12))
-                        .foregroundColor(Color.palMuted)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 24)
-                .cardBackground(padding: 14)
-            } else {
-                ForEach(tasks) { t in
-                    autoTaskCard(t)
-                }
+    private func successHeader(title: String, subtitle: String, icon: String, color: Color) -> some View {
+        VStack(spacing: 8) {
+            ZStack {
+                Circle()
+                    .fill(color.opacity(0.12))
+                    .frame(width: 68, height: 68)
+                Image(systemName: icon)
+                    .font(.system(size: 32))
+                    .foregroundColor(color)
+            }
+            Text(title)
+                .font(.system(size: 17, weight: .bold))
+                .foregroundColor(Color.palText)
+            Text(subtitle)
+                .font(.system(size: 12.5))
+                .foregroundColor(Color.palMuted)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var successActions: some View {
+        VStack(spacing: 8) {
+            PillButton(title: "查看自动转存任务", primary: false) {
+                showTaskList = true
+            }
+            PillButton(title: "再处理一个链接", primary: true) {
+                resetForAnother()
             }
         }
     }
 
-    private func autoTaskCard(_ t: PanAutoTask) -> some View {
-        let busy = busyTaskID == t.id
+    private func successInfoRow(icon: String, label: String, value: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .font(.system(size: 13))
+                .foregroundColor(Color.palBlue)
+                .frame(width: 20)
+            Text(label)
+                .font(.system(size: 12))
+                .foregroundColor(Color.palMuted)
+            Spacer(minLength: 10)
+            Text(value)
+                .font(.system(size: 12, weight: .medium, design: .monospaced))
+                .foregroundColor(Color.palText)
+                .lineLimit(2)
+                .multilineTextAlignment(.trailing)
+        }
+        .padding(.vertical, 11)
+    }
+
+    // MARK: - 动作
+
+    private func setMessage(_ text: String, _ isError: Bool) {
+        message = text
+        messageIsError = isError
+    }
+
+    private func resetForAnother() {
+        link = ""
+        pwd = ""
+        name = ""
+        dir = "/掌纳思转存"
+        interval = 60
+        result = nil
+        directResult = nil
+        autoResult = nil
+        message = nil
+        messageIsError = false
+        inspecting = false
+        submitting = false
+        flow = .input
+    }
+
+    private func inspect() async {
+        let url = link.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !url.isEmpty else {
+            setMessage("请先粘贴百度网盘分享链接或分享文案", true)
+            return
+        }
+        guard let api = app.api else {
+            setMessage("还没有连接 NAS，请先在设置里配置服务器。", true)
+            return
+        }
+        inspecting = true
+        message = nil
+        result = nil
+        do {
+            let r = try await api.panShareInspect(url: url,
+                                                  pwd: pwd.trimmingCharacters(in: .whitespacesAndNewlines))
+            if r.ok == true {
+                let files = r.files ?? []
+                if files.isEmpty {
+                    setMessage("分享里没有可转存的文件", true)
+                } else {
+                    result = r
+                    if dir.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        dir = panNormalizeDir(r.dir_suggest ?? "/掌纳思转存")
+                    }
+                    showChoice = true
+                }
+            } else {
+                setMessage(r.error ?? "解析分享失败，请检查链接或提取码", true)
+            }
+        } catch {
+            setMessage(error.localizedDescription, true)
+        }
+        inspecting = false
+    }
+
+    private func directTransfer() async {
+        guard let r = result, let token = r.share_token, !token.isEmpty else {
+            setMessage("请先解析分享链接", true)
+            return
+        }
+        guard let api = app.api else {
+            setMessage("还没有连接 NAS，请先在设置里配置服务器。", true)
+            return
+        }
+        let target = panNormalizeDir(dir)
+        submitting = true
+        message = nil
+        do {
+            let t = try await api.panShareTransfer(token: token, dir: target)
+            if t.ok == true {
+                directResult = t
+                autoResult = nil
+                result = nil
+                message = nil
+                flow = .success
+                onDone()
+            } else {
+                setMessage(t.error ?? "转存失败，请稍后重试", true)
+            }
+        } catch {
+            setMessage(error.localizedDescription, true)
+        }
+        submitting = false
+    }
+
+    private func createAutoTask() async {
+        let url = link.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !url.isEmpty else {
+            setMessage("请先粘贴百度网盘分享链接或分享文案", true)
+            flow = .input
+            return
+        }
+        guard let api = app.api else {
+            setMessage("还没有连接 NAS，请先在设置里配置服务器。", true)
+            return
+        }
+        let target = panNormalizeDir(dir)
+        let chosenInterval = interval
+        submitting = true
+        message = nil
+        do {
+            let r = try await api.panAutoSave(
+                url: url,
+                pwd: pwd.trimmingCharacters(in: .whitespacesAndNewlines),
+                dir: target,
+                name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+                interval: chosenInterval,
+                enabled: true
+            )
+            if r.ok == true {
+                autoResult = r.task
+                directResult = nil
+                autoInterval = chosenInterval
+                result = nil
+                message = nil
+                flow = .success
+                onDone()
+            } else {
+                setMessage(r.error ?? "创建自动转存任务失败，请稍后重试", true)
+            }
+        } catch {
+            setMessage(error.localizedDescription, true)
+        }
+        submitting = false
+    }
+
+    private func intervalLabel(_ m: Int) -> String {
+        if m >= 1440 && m % 1440 == 0 { return "每 \(m / 1440) 天" }
+        if m >= 60 && m % 60 == 0 { return "每 \(m / 60) 小时" }
+        return "每 \(m) 分钟"
+    }
+}
+
+// MARK: - 自动转存任务列表
+
+struct PanAutoTaskListSheet: View {
+    @EnvironmentObject var app: AppState
+    @Environment(\.dismiss) private var dismiss
+    var onChanged: () -> Void = {}
+
+    @State private var tasks: [PanAutoTask] = []
+    @State private var loading = false
+    @State private var errorText: String?
+    @State private var busyID: String?
+    @State private var deleteTarget: PanAutoTask?
+    @State private var showDeleteConfirm = false
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 12) {
+                    if loading && tasks.isEmpty {
+                        VStack(spacing: 10) {
+                            ProgressView()
+                            Text("正在读取自动转存任务…")
+                                .font(.system(size: 12.5))
+                                .foregroundColor(Color.palMuted)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 36)
+                        .cardBackground(padding: 14)
+                    } else if let err = errorText, tasks.isEmpty {
+                        errorCard(err)
+                    } else if tasks.isEmpty {
+                        VStack(spacing: 8) {
+                            Image(systemName: "tray")
+                                .font(.system(size: 28))
+                                .foregroundColor(Color.palMuted.opacity(0.55))
+                            Text("还没有自动转存任务")
+                                .font(.system(size: 13.5, weight: .medium))
+                                .foregroundColor(Color.palText)
+                            Text("在分享页解析链接后选择「设置定时任务」即可添加。")
+                                .font(.system(size: 12))
+                                .foregroundColor(Color.palMuted)
+                                .multilineTextAlignment(.center)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 28)
+                        .cardBackground(padding: 14)
+                    } else {
+                        ForEach(tasks) { t in
+                            taskCard(t)
+                        }
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+            }
+            .refreshable { await loadTasks() }
+            .background(Color.palBg.ignoresSafeArea())
+            .navigationTitle("自动转存任务")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("关闭") { dismiss() }
+                }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button {
+                        Task { await loadTasks() }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .disabled(loading)
+                }
+            }
+            .task {
+                await loadTasks()
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 2_500_000_000)
+                    await loadTasks(silent: true)
+                }
+            }
+            .alert("删除自动转存任务？", isPresented: $showDeleteConfirm) {
+                Button("取消", role: .cancel) { deleteTarget = nil }
+                Button("删除", role: .destructive) {
+                    if let t = deleteTarget {
+                        Task { await removeTask(t) }
+                    }
+                }
+            } message: {
+                Text("只删除定时追更任务，已经转存到网盘的文件不会被删除。")
+            }
+        }
+    }
+
+    private func errorCard(_ text: String) -> some View {
+        HStack(alignment: .top, spacing: 9) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 13))
+                .foregroundColor(Color.palBad)
+            Text(text)
+                .font(.system(size: 12.5))
+                .foregroundColor(Color.palBad)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            Button("重试") { Task { await loadTasks() } }
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(Color.palBlue)
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.palBad.opacity(0.07)))
+    }
+
+    private func taskCard(_ t: PanAutoTask) -> some View {
+        let busy = busyID == t.id
         let st = busy ? ("处理中…", Color.palBlue) : taskState(t)
         let enabled = t.enabled ?? true
         let targetDir = t.dir ?? "/掌纳思转存"
@@ -550,15 +971,15 @@ struct PanShareSheet: View {
             }
 
             HStack(spacing: 8) {
-                taskActionChip("立即检查", color: Color.palBlue, disabled: busy) {
+                actionChip("立即检查", color: Color.palBlue, disabled: busy) {
                     Task { await runTask(t) }
                 }
-                taskActionChip(enabled ? "暂停" : "启用",
-                               color: enabled ? Color.palMuted : Color.palBlue,
-                               disabled: busy) {
+                actionChip(enabled ? "暂停" : "启用",
+                           color: enabled ? Color.palMuted : Color.palBlue,
+                           disabled: busy) {
                     Task { await toggleTask(t) }
                 }
-                taskActionChip("删除", color: Color.palBad, disabled: busy) {
+                actionChip("删除", color: Color.palBad, disabled: busy) {
                     deleteTarget = t
                     showDeleteConfirm = true
                 }
@@ -572,8 +993,8 @@ struct PanShareSheet: View {
         .cardBackground(padding: 14)
     }
 
-    private func taskActionChip(_ title: String, color: Color, disabled: Bool,
-                                action: @escaping () -> Void) -> some View {
+    private func actionChip(_ title: String, color: Color, disabled: Bool,
+                            action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 11.5, weight: .medium))
@@ -606,174 +1027,88 @@ struct PanShareSheet: View {
         return f.string(from: Date(timeIntervalSince1970: ts))
     }
 
-    // MARK: - 动作
-
-    private func setMessage(_ text: String, _ isError: Bool) {
-        message = text
-        messageIsError = isError
-    }
-
-    private func inspect() async {
-        let url = link.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !url.isEmpty else {
-            setMessage("请先粘贴百度网盘分享链接或分享文案", true)
-            return
-        }
-        guard let api = app.api else {
-            setMessage("还没有连接 NAS，请先在设置里配置服务器。", true)
-            return
-        }
-        inspecting = true
-        message = nil
-        result = nil
-        do {
-            let r = try await api.panShareInspect(url: url,
-                                                  pwd: pwd.trimmingCharacters(in: .whitespacesAndNewlines))
-            if r.ok == true {
-                result = r
-                if dir.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    dir = panNormalizeDir(r.dir_suggest ?? "/掌纳思转存")
-                }
-                if (r.files ?? []).isEmpty {
-                    setMessage("分享里没有可转存的文件", true)
-                }
-            } else {
-                setMessage(r.error ?? "解析分享失败，请检查链接或提取码", true)
-            }
-        } catch {
-            setMessage(error.localizedDescription, true)
-        }
-        inspecting = false
-    }
-
-    private func createTask() async {
-        let url = link.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !url.isEmpty else {
-            setMessage("请先粘贴百度网盘分享链接或分享文案", true)
-            return
-        }
-        guard let api = app.api else {
-            setMessage("还没有连接 NAS，请先在设置里配置服务器。", true)
-            return
-        }
-        creating = true
-        message = nil
-        let target = panNormalizeDir(dir)
-        do {
-            let r = try await api.panAutoSave(
-                url: url,
-                pwd: pwd.trimmingCharacters(in: .whitespacesAndNewlines),
-                dir: target,
-                name: name.trimmingCharacters(in: .whitespacesAndNewlines),
-                interval: interval,
-                enabled: true
-            )
-            if r.ok == true {
-                let title = r.task?.name ?? r.task?.title ?? "百度网盘分享"
-                result = nil
-                setMessage("已开启自动转存「\(title)」→ \(target)，\(intervalLabel(interval))检查一次；后台正在执行首次检查，结果会显示在下方任务列表。", false)
-                onDone()
-                await loadTasks(silent: true)
-            } else {
-                setMessage(r.error ?? "创建自动转存任务失败，请稍后重试", true)
-            }
-        } catch {
-            setMessage(error.localizedDescription, true)
-        }
-        creating = false
-    }
-
     private func loadTasks(silent: Bool = false) async {
         guard let api = app.api else {
             if !silent {
-                tasksError = "还没有连接 NAS，请先在设置里配置服务器。"
-                loadingTasks = false
+                errorText = "还没有连接 NAS，请先在设置里配置服务器。"
+                loading = false
             }
             return
         }
         if !silent && tasks.isEmpty {
-            loadingTasks = true
-            tasksError = nil
+            loading = true
+            errorText = nil
         }
         do {
             let r = try await api.panAutoTasks()
             if r.ok == false {
-                if !silent { tasksError = r.error ?? "加载自动转存任务失败" }
+                if !silent { errorText = r.error ?? "加载自动转存任务失败" }
             } else {
                 tasks = r.tasks ?? []
-                tasksError = nil
+                errorText = nil
             }
         } catch {
-            if !silent { tasksError = error.localizedDescription }
+            if !silent { errorText = error.localizedDescription }
         }
-        if !silent { loadingTasks = false }
+        if !silent { loading = false }
     }
 
     private func runTask(_ t: PanAutoTask) async {
-        guard busyTaskID == nil else { return }
+        guard busyID == nil else { return }
         guard let api = app.api else {
-            setMessage("还没有连接 NAS，请先在设置里配置服务器。", true)
+            errorText = "还没有连接 NAS，请先在设置里配置服务器。"
             return
         }
-        busyTaskID = t.id
+        busyID = t.id
         do {
             let r = try await api.panAutoRun(id: t.id)
-            if r.ok == false {
-                setMessage(r.error ?? "启动检查失败", true)
-            } else {
-                setMessage(r.msg ?? "已开始检查分享更新", false)
-            }
+            if r.ok == false { errorText = r.error ?? "启动检查失败" }
             await loadTasks(silent: true)
         } catch {
-            setMessage(error.localizedDescription, true)
+            errorText = error.localizedDescription
         }
-        busyTaskID = nil
+        busyID = nil
     }
 
     private func toggleTask(_ t: PanAutoTask) async {
-        guard busyTaskID == nil else { return }
+        guard busyID == nil else { return }
         guard let api = app.api else {
-            setMessage("还没有连接 NAS，请先在设置里配置服务器。", true)
+            errorText = "还没有连接 NAS，请先在设置里配置服务器。"
             return
         }
         let next = !(t.enabled ?? true)
-        busyTaskID = t.id
+        busyID = t.id
         do {
             let r = try await api.panAutoToggle(id: t.id, enabled: next)
-            if r.ok == false {
-                setMessage(r.error ?? "操作失败", true)
-            } else {
-                setMessage(next ? "已启用自动转存，后台会马上检查一次" : "已暂停自动检查，已有文件不受影响", false)
-                await loadTasks(silent: true)
-            }
+            if r.ok == false { errorText = r.error ?? "操作失败" }
+            await loadTasks(silent: true)
         } catch {
-            setMessage(error.localizedDescription, true)
+            errorText = error.localizedDescription
         }
-        busyTaskID = nil
+        busyID = nil
     }
 
     private func removeTask(_ t: PanAutoTask) async {
-        guard busyTaskID == nil else { return }
+        guard busyID == nil else { return }
         guard let api = app.api else {
-            setMessage("还没有连接 NAS，请先在设置里配置服务器。", true)
+            errorText = "还没有连接 NAS，请先在设置里配置服务器。"
             return
         }
-        busyTaskID = t.id
+        busyID = t.id
         deleteTarget = nil
         do {
             let r = try await api.panAutoDelete(id: t.id)
             if r.ok == false {
-                setMessage(r.error ?? "删除失败", true)
+                errorText = r.error ?? "删除失败"
             } else {
                 tasks.removeAll { $0.id == t.id }
-                setMessage("自动转存任务已删除，网盘里已经转存的文件不会被删除", false)
-                onDone()
+                onChanged()
                 await loadTasks(silent: true)
             }
         } catch {
-            setMessage(error.localizedDescription, true)
+            errorText = error.localizedDescription
         }
-        busyTaskID = nil
+        busyID = nil
     }
 }
 
