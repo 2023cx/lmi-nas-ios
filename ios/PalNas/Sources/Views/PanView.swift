@@ -445,11 +445,14 @@ struct TaskSheet: View {
                                     .foregroundColor(stateColor(t.state))
                             }
                             Bar(value: t.progress)
+                                .animation(.easeInOut(duration: 0.25), value: t.progress)
                             HStack {
                                 Text("\(Fmt.bytes(t.done)) / \(Fmt.bytes(t.total))")
                                 Spacer()
                                 if let s = t.speed, s > 0 {
-                                    Text(Fmt.bytes(Int64(s)) + "/s")
+                                    Text(Fmt.bytes(Int64((s * 1024).rounded())) + "/s")
+                                } else if t.state == "downloading" {
+                                    Text("0 KB/s")
                                 }
                             }
                             .font(.system(size: 11, design: .monospaced))
@@ -473,8 +476,16 @@ struct TaskSheet: View {
                     Button("完成") { dismiss() }
                 }
             }
-            .task { await load() }
-            .refreshable { await load() }
+            .task {
+                await load(showSpinner: true)
+                // 页面停留期间每秒刷新一次，进度和速度不用退出重进才更新
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                    if Task.isCancelled { break }
+                    await load(showSpinner: false)
+                }
+            }
+            .refreshable { await load(showSpinner: false) }
         }
     }
 
@@ -487,12 +498,12 @@ struct TaskSheet: View {
         }
     }
 
-    private func load() async {
+    private func load(showSpinner: Bool) async {
         guard let api = app.api else { return }
-        loading = true
+        if showSpinner { loading = true }
         if let t = try? await api.panTasks() {
             items = t.tasks ?? []
         }
-        loading = false
+        if showSpinner { loading = false }
     }
 }
