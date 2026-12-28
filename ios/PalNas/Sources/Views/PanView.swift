@@ -14,6 +14,7 @@ struct PanView: View {
     @State private var showTasks = false
     @State private var showSetup = false
     @State private var showShare = false
+    @State private var pendingDir: PanFile?
     @State private var toast: String?
 
     private var loggedIn: Bool {
@@ -96,6 +97,18 @@ struct PanView: View {
             .sheet(isPresented: $showShare) {
                 PanShareSheet { Task { await load() } }
                     .environmentObject(app)
+            }
+            .alert("下载整个文件夹？", isPresented: Binding(
+                get: { pendingDir != nil },
+                set: { if !$0 { pendingDir = nil } }
+            ), presenting: pendingDir) { f in
+                Button("开始下载") {
+                    pendingDir = nil
+                    Task { await download(f) }
+                }
+                Button("取消", role: .cancel) { pendingDir = nil }
+            } message: { f in
+                Text("将把「\(f.name ?? "文件夹")」内的全部文件下载到 NAS 的「网盘下载」目录，并保留原有目录层级。")
             }
             .overlay(alignment: .bottom) {
                 if let toast {
@@ -288,42 +301,92 @@ struct PanView: View {
     private var fileList: some View {
         VStack(spacing: 0) {
             ForEach(files) { f in
-                Button {
+                HStack(spacing: 0) {
+                    Button {
+                        if f.isDir {
+                            Task { await go(f.path ?? "/") }
+                        } else {
+                            Task { await download(f) }
+                        }
+                    } label: {
+                        HStack(spacing: 12) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .fill((f.isDir ? Color.palBlue : Color.palMuted).opacity(0.10))
+                                    .frame(width: 34, height: 34)
+                                Image(systemName: f.isDir ? "folder.fill" : "doc.fill")
+                                    .font(.system(size: 14))
+                                    .foregroundColor(f.isDir ? Color.palBlue : Color.palMuted)
+                            }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(f.name ?? "")
+                                    .font(.system(size: 13.5))
+                                    .foregroundColor(Color.palText)
+                                    .lineLimit(1)
+                                Text(f.isDir ? "文件夹" : Fmt.bytes(f.size))
+                                    .font(.system(size: 11))
+                                    .foregroundColor(Color.palMuted)
+                            }
+                            Spacer(minLength: 6)
+                            if !f.isDir {
+                                Image(systemName: "arrow.down.to.line")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundColor(Color.palLine)
+                            }
+                        }
+                        .padding(.leading, 14)
+                        .padding(.trailing, f.isDir ? 8 : 14)
+                        .padding(.vertical, 10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
                     if f.isDir {
-                        Task { await go(f.path ?? "/") }
-                    } else {
-                        Task { await download(f) }
-                    }
-                } label: {
-                    HStack(spacing: 12) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .fill((f.isDir ? Color.palBlue : Color.palMuted).opacity(0.10))
-                                .frame(width: 34, height: 34)
-                            Image(systemName: f.isDir ? "folder.fill" : "doc.fill")
-                                .font(.system(size: 14))
-                                .foregroundColor(f.isDir ? Color.palBlue : Color.palMuted)
+                        // 一键下载整个文件夹（含子目录，保留目录层级）
+                        Button {
+                            pendingDir = f
+                        } label: {
+                            Image(systemName: "arrow.down.to.line")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundColor(Color.palBlue)
+                                .frame(width: 30, height: 30)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                        .fill(Color.palBlue.opacity(0.12))
+                                )
                         }
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(f.name ?? "")
-                                .font(.system(size: 13.5))
-                                .foregroundColor(Color.palText)
-                                .lineLimit(1)
-                            Text(f.isDir ? "文件夹" : Fmt.bytes(f.size))
-                                .font(.system(size: 11))
-                                .foregroundColor(Color.palMuted)
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("下载整个文件夹")
+                        .padding(.trailing, 6)
+
+                        Button {
+                            Task { await go(f.path ?? "/") }
+                        } label: {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(Color.palLine)
+                                .frame(width: 26, height: 34)
                         }
-                        Spacer(minLength: 6)
-                        Image(systemName: f.isDir ? "chevron.right" : "arrow.down.to.line")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundColor(Color.palLine)
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("打开文件夹")
+                        .padding(.trailing, 6)
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .contextMenu {
+                    Button {
+                        Task { await download(f) }
+                    } label: {
+                        Label(f.isDir ? "下载整个文件夹" : "下载到 NAS", systemImage: "arrow.down.to.line")
+                    }
+                    if f.isDir {
+                        Button {
+                            Task { await go(f.path ?? "/") }
+                        } label: {
+                            Label("打开文件夹", systemImage: "folder")
+                        }
+                    }
+                }
                 if f.id != (files.last?.id ?? -1) {
                     Divider().overlay(Color.palLine).padding(.leading, 60)
                 }
@@ -401,7 +464,12 @@ struct PanView: View {
         guard let api = app.api else { return }
         do {
             let r = try await api.panStart([f])
-            showToast("已加入下载：\(f.name ?? "")（\(r.started ?? 0) 个任务）")
+            if f.isDir {
+                showToast("正在展开文件夹「\(f.name ?? "")」，文件将陆续加入下载…")
+                showTasks = true
+            } else {
+                showToast("已加入下载：\(f.name ?? "")（\(r.started ?? 0) 个任务）")
+            }
         } catch {
             self.error = error.localizedDescription
         }
@@ -441,7 +509,7 @@ struct TaskSheet: View {
                                     .font(.system(size: 13.5, weight: .medium))
                                     .lineLimit(1)
                                 Spacer()
-                                Text(t.state ?? "")
+                                Text(stateText(t.state))
                                     .font(.system(size: 11))
                                     .foregroundColor(stateColor(t.state))
                             }
@@ -487,6 +555,16 @@ struct TaskSheet: View {
                 }
             }
             .refreshable { await load(showSpinner: false) }
+        }
+    }
+
+    private func stateText(_ s: String?) -> String {
+        switch s {
+        case "done": return "已完成"
+        case "error": return "失败"
+        case "downloading": return "下载中"
+        case "queued": return "排队中"
+        default: return s ?? ""
         }
     }
 
