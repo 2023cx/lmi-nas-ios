@@ -49,15 +49,19 @@ final class AppState: ObservableObject {
 
 struct RootView: View {
     @EnvironmentObject var app: AppState
+    @State private var showSplash = true
 
     var body: some View {
         Group {
-            if app.server == nil {
+            if showSplash {
+                SplashView { showSplash = false }
+            } else if app.server == nil {
                 ConnectView()
             } else {
                 MainTabView()
             }
         }
+        .animation(.easeInOut(duration: 0.22), value: showSplash)
         .animation(.easeInOut(duration: 0.22), value: app.server == nil)
     }
 }
