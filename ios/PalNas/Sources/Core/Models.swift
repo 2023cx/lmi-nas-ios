@@ -444,6 +444,12 @@ struct PanStarted: Decodable {
     var ids: [Int]?
 }
 
+struct PanDeleted: Decodable {
+    var ok: Bool?
+    var deleted: [String]?
+    var failed: [String]?
+}
+
 /// POST /api/share/inspect
 struct PanShareInspect: Decodable {
     var ok: Bool?

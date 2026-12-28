@@ -14,7 +14,8 @@ struct PanView: View {
     @State private var showTasks = false
     @State private var showSetup = false
     @State private var showShare = false
-    @State private var pendingDir: PanFile?
+    @State private var pendingDelete: PanFile?
+    @State private var openedRowKey: String?
     @State private var toast: String?
 
     private var loggedIn: Bool {
@@ -98,17 +99,19 @@ struct PanView: View {
                 PanShareSheet { Task { await load() } }
                     .environmentObject(app)
             }
-            .alert("下载整个文件夹？", isPresented: Binding(
-                get: { pendingDir != nil },
-                set: { if !$0 { pendingDir = nil } }
-            ), presenting: pendingDir) { f in
-                Button("开始下载") {
-                    pendingDir = nil
-                    Task { await download(f) }
+            .alert("删除\(pendingDelete?.isDir == true ? "文件夹" : "文件")？", isPresented: Binding(
+                get: { pendingDelete != nil },
+                set: { if !$0 { pendingDelete = nil } }
+            ), presenting: pendingDelete) { f in
+                Button("删除", role: .destructive) {
+                    pendingDelete = nil
+                    Task { await delete(f) }
                 }
-                Button("取消", role: .cancel) { pendingDir = nil }
+                Button("取消", role: .cancel) { pendingDelete = nil }
             } message: { f in
-                Text("将把「\(f.name ?? "文件夹")」内的全部文件下载到 NAS 的「网盘下载」目录，并保留原有目录层级。")
+                Text(f.isDir
+                     ? "将把文件夹「\(f.name ?? "")」及其中全部内容移入百度网盘回收站，可在百度网盘回收站中恢复。"
+                     : "将把文件「\(f.name ?? "")」移入百度网盘回收站，可在百度网盘回收站中恢复。")
             }
             .overlay(alignment: .bottom) {
                 if let toast {
@@ -300,99 +303,28 @@ struct PanView: View {
 
     private var fileList: some View {
         VStack(spacing: 0) {
-            ForEach(files) { f in
-                HStack(spacing: 0) {
-                    Button {
-                        if f.isDir {
-                            Task { await go(f.path ?? "/") }
-                        } else {
-                            Task { await download(f) }
-                        }
-                    } label: {
-                        HStack(spacing: 12) {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                    .fill((f.isDir ? Color.palBlue : Color.palMuted).opacity(0.10))
-                                    .frame(width: 34, height: 34)
-                                Image(systemName: f.isDir ? "folder.fill" : "doc.fill")
-                                    .font(.system(size: 14))
-                                    .foregroundColor(f.isDir ? Color.palBlue : Color.palMuted)
-                            }
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(f.name ?? "")
-                                    .font(.system(size: 13.5))
-                                    .foregroundColor(Color.palText)
-                                    .lineLimit(1)
-                                Text(f.isDir ? "文件夹" : Fmt.bytes(f.size))
-                                    .font(.system(size: 11))
-                                    .foregroundColor(Color.palMuted)
-                            }
-                            Spacer(minLength: 6)
-                            if !f.isDir {
-                                Image(systemName: "arrow.down.to.line")
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .foregroundColor(Color.palLine)
-                            }
-                        }
-                        .padding(.leading, 14)
-                        .padding(.trailing, f.isDir ? 8 : 14)
-                        .padding(.vertical, 10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-
-                    if f.isDir {
-                        // 一键下载整个文件夹（含子目录，保留目录层级）
-                        Button {
-                            pendingDir = f
-                        } label: {
-                            Image(systemName: "arrow.down.to.line")
-                                .font(.system(size: 12, weight: .bold))
-                                .foregroundColor(Color.palBlue)
-                                .frame(width: 30, height: 30)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                        .fill(Color.palBlue.opacity(0.12))
-                                )
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("下载整个文件夹")
-                        .padding(.trailing, 6)
-
-                        Button {
-                            Task { await go(f.path ?? "/") }
-                        } label: {
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundColor(Color.palLine)
-                                .frame(width: 26, height: 34)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("打开文件夹")
-                        .padding(.trailing, 6)
-                    }
-                }
-                .contextMenu {
-                    Button {
-                        Task { await download(f) }
-                    } label: {
-                        Label(f.isDir ? "下载整个文件夹" : "下载到 NAS", systemImage: "arrow.down.to.line")
-                    }
-                    if f.isDir {
-                        Button {
-                            Task { await go(f.path ?? "/") }
-                        } label: {
-                            Label("打开文件夹", systemImage: "folder")
-                        }
-                    }
-                }
-                if f.id != (files.last?.id ?? -1) {
-                    Divider().overlay(Color.palLine).padding(.leading, 60)
-                }
+            ForEach(Array(files.enumerated()), id: \.offset) { idx, f in
+                SwipeFileRow(
+                    file: f,
+                    isLast: idx == files.count - 1,
+                    openedKey: $openedRowKey,
+                    onTap: { handleTap(f) },
+                    onDownload: { Task { await download(f) } },
+                    onDelete: { pendingDelete = f }
+                )
             }
         }
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white))
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private func handleTap(_ f: PanFile) {
+        if openedRowKey != nil { openedRowKey = nil }
+        if f.isDir {
+            Task { await go(f.path ?? "/") }
+        } else {
+            showToast("向左滑动文件可下载或删除")
+        }
     }
 
     private func parentOf(_ p: String) -> String {
@@ -441,6 +373,7 @@ struct PanView: View {
     private func go(_ p: String) async {
         path = p
         files = []
+        openedRowKey = nil
         await load()
     }
 
@@ -470,6 +403,17 @@ struct PanView: View {
             } else {
                 showToast("已加入下载：\(f.name ?? "")（\(r.started ?? 0) 个任务）")
             }
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func delete(_ f: PanFile) async {
+        guard let api = app.api, let p = f.path, !p.isEmpty else { return }
+        do {
+            _ = try await api.panDelete([p])
+            showToast("已移入回收站：\(f.name ?? "")")
+            await load()
         } catch {
             self.error = error.localizedDescription
         }
@@ -584,5 +528,143 @@ struct TaskSheet: View {
             items = t.tasks ?? []
         }
         if showSpinner { loading = false }
+    }
+}
+
+/// 网盘文件行：点击打开文件夹（文件只提示），向左滑动露出「下载 / 删除」按钮。
+/// 滑动不会自动触发操作，必须点击按钮；同一列表同时只展开一行。
+private struct SwipeFileRow: View {
+    let file: PanFile
+    let isLast: Bool
+    @Binding var openedKey: String?
+    let onTap: () -> Void
+    let onDownload: () -> Void
+    let onDelete: () -> Void
+
+    @State private var offset: CGFloat = 0
+    private let actionWidth: CGFloat = 148
+
+    private var key: String { file.path ?? "\(file.id)" }
+
+    var body: some View {
+        ZStack(alignment: .trailing) {
+            HStack(spacing: 4) {
+                Spacer(minLength: 0)
+                actionButton("下载", icon: "arrow.down.to.line", color: Color.palBlue) {
+                    close()
+                    onDownload()
+                }
+                actionButton("删除", icon: "trash.fill", color: Color.palBad) {
+                    close()
+                    onDelete()
+                }
+            }
+            .padding(.horizontal, 4)
+
+            VStack(spacing: 0) {
+                Button {
+                    if openedKey == key {
+                        close()
+                    } else {
+                        onTap()
+                    }
+                } label: {
+                    rowContent
+                }
+                .buttonStyle(.plain)
+                if !isLast {
+                    Divider().overlay(Color.palLine).padding(.leading, 60)
+                }
+            }
+            .background(Color.white)
+            .offset(x: offset)
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 18, coordinateSpace: .local)
+                    .onChanged { value in
+                        guard abs(value.translation.width) > abs(value.translation.height) else { return }
+                        if openedKey != key && openedKey != nil {
+                            openedKey = nil
+                        }
+                        let base: CGFloat = (openedKey == key) ? -actionWidth : 0
+                        offset = min(0, max(-actionWidth, base + value.translation.width))
+                    }
+                    .onEnded { value in
+                        guard abs(value.translation.width) > abs(value.translation.height) else { return }
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                            if offset < -actionWidth * 0.38 || value.translation.width < -50 {
+                                offset = -actionWidth
+                                openedKey = key
+                            } else {
+                                offset = 0
+                                if openedKey == key { openedKey = nil }
+                            }
+                        }
+                    }
+            )
+        }
+        .clipped()
+        .onChange(of: openedKey) { newValue in
+            if newValue != key && offset != 0 {
+                withAnimation(.spring(response: 0.25, dampingFraction: 0.9)) {
+                    offset = 0
+                }
+            }
+        }
+    }
+
+    private var rowContent: some View {
+        HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill((file.isDir ? Color.palBlue : Color.palMuted).opacity(0.10))
+                    .frame(width: 34, height: 34)
+                Image(systemName: file.isDir ? "folder.fill" : "doc.fill")
+                    .font(.system(size: 14))
+                    .foregroundColor(file.isDir ? Color.palBlue : Color.palMuted)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(file.name ?? "")
+                    .font(.system(size: 13.5))
+                    .foregroundColor(Color.palText)
+                    .lineLimit(1)
+                Text(file.isDir ? "文件夹" : Fmt.bytes(file.size))
+                    .font(.system(size: 11))
+                    .foregroundColor(Color.palMuted)
+            }
+            Spacer(minLength: 6)
+            if file.isDir {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(Color.palLine)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+
+    private func actionButton(_ title: String, icon: String, color: Color,
+                              action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 3) {
+                Image(systemName: icon)
+                    .font(.system(size: 15, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 11, weight: .semibold))
+            }
+            .foregroundColor(.white)
+            .frame(width: 68, height: 48)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(color))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+    }
+
+    private func close() {
+        withAnimation(.spring(response: 0.24, dampingFraction: 0.9)) {
+            offset = 0
+        }
+        if openedKey == key { openedKey = nil }
     }
 }

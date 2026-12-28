@@ -598,6 +598,11 @@ struct PalAPI {
         return try await post(PanStarted.self, .pan, "/api/download", ["items": items])
     }
 
+    /// 把网盘文件/文件夹移入百度网盘回收站（可恢复）
+    func panDelete(_ paths: [String]) async throws -> PanDeleted {
+        try await post(PanDeleted.self, .pan, "/api/delete", ["paths": paths], timeout: 45)
+    }
+
     /// 解析百度网盘分享链接；失败时服务端也会返回 200 + ok=false，方便直接展示 error
     func panShareInspect(url: String, pwd: String) async throws -> PanShareInspect {
         try await post(PanShareInspect.self, .pan, "/api/share/inspect",
