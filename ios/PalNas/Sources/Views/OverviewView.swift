@@ -252,7 +252,7 @@ struct OverviewView: View {
                     Text("应用中心")
                         .font(.system(size: 14, weight: .bold))
                         .foregroundColor(.palText)
-                    Text("装 / 卸软件 · 启停服务 · Alpine 官方源")
+                    Text("装 / 卸软件 · 启停服务 · 官方应用源")
                         .font(.system(size: 11))
                         .foregroundColor(.palMuted)
                         .lineLimit(1)

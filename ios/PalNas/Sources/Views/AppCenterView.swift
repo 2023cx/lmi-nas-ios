@@ -287,7 +287,7 @@ struct AppCenterView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text("Alpine 官方仓库")
+                Text("官方应用仓库")
                     .font(.system(size: 12))
                     .foregroundColor(.palMuted)
                 Spacer(minLength: 6)
@@ -689,7 +689,7 @@ struct AppDetailView: View {
                 infoRow("运行状态", detailStatusText(info))
                 if let pid = info.pid, pid > 0 { infoRow("进程号", "\(pid)") }
             }
-            infoRow("来源", "Alpine 官方仓库")
+            infoRow("来源", "官方应用仓库")
         }
         .appCard(padding: 14, vertical: 13)
     }
