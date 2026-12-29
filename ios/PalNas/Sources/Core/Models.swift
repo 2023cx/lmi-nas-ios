@@ -450,6 +450,13 @@ struct PanDeleted: Decodable {
     var failed: [String]?
 }
 
+/// POST /api/rename
+struct PanRenamed: Decodable {
+    var ok: Bool?
+    var path: String?
+    var newname: String?
+}
+
 /// POST /api/share/inspect
 struct PanShareInspect: Decodable {
     var ok: Bool?

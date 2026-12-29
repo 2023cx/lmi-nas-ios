@@ -15,6 +15,8 @@ struct PanView: View {
     @State private var showSetup = false
     @State private var showShare = false
     @State private var pendingDelete: PanFile?
+    @State private var pendingRename: PanFile?
+    @State private var renameText = ""
     @State private var openedRowKey: String?
     @State private var toast: String?
 
@@ -112,6 +114,20 @@ struct PanView: View {
                 Text(f.isDir
                      ? "将把文件夹「\(f.name ?? "")」及其中全部内容移入百度网盘回收站，可在百度网盘回收站中恢复。"
                      : "将把文件「\(f.name ?? "")」移入百度网盘回收站，可在百度网盘回收站中恢复。")
+            }
+            .alert("重命名\(pendingRename?.isDir == true ? "文件夹" : "文件")", isPresented: Binding(
+                get: { pendingRename != nil },
+                set: { if !$0 { pendingRename = nil } }
+            ), presenting: pendingRename) { f in
+                TextField("新名称", text: $renameText)
+                Button("确定") {
+                    let target = f
+                    pendingRename = nil
+                    Task { await rename(target, to: renameText) }
+                }
+                Button("取消", role: .cancel) { pendingRename = nil }
+            } message: { f in
+                Text("原名称：\(f.name ?? "")")
             }
             .overlay(alignment: .bottom) {
                 if let toast {
@@ -310,6 +326,11 @@ struct PanView: View {
                     openedKey: $openedRowKey,
                     onTap: { handleTap(f) },
                     onDownload: { Task { await download(f) } },
+                    onRename: {
+                        openedRowKey = nil
+                        renameText = f.name ?? ""
+                        pendingRename = f
+                    },
                     onDelete: { pendingDelete = f }
                 )
             }
@@ -323,7 +344,7 @@ struct PanView: View {
         if f.isDir {
             Task { await go(f.path ?? "/") }
         } else {
-            showToast("向左滑动文件可下载或删除")
+            showToast("向左滑动文件可下载、重命名或删除")
         }
     }
 
@@ -405,6 +426,28 @@ struct PanView: View {
             }
         } catch {
             self.error = error.localizedDescription
+        }
+    }
+
+    private func rename(_ f: PanFile, to newName: String) async {
+        guard let api = app.api, let p = f.path, !p.isEmpty else { return }
+        let nm = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if nm.isEmpty {
+            error = "新名称不能为空"
+            return
+        }
+        if nm.contains("/") || nm.contains("\\") {
+            error = "新名称不能包含斜杠"
+            return
+        }
+        if nm == (f.name ?? "") { return }
+        do {
+            _ = try await api.panRename(path: p, newname: nm)
+            error = nil
+            showToast("已重命名为：\(nm)")
+            await load()
+        } catch {
+            self.error = "重命名失败：\(error.localizedDescription)"
         }
     }
 
@@ -531,7 +574,7 @@ struct TaskSheet: View {
     }
 }
 
-/// 网盘文件行：点击打开文件夹（文件只提示），向左滑动露出「下载 / 删除」按钮。
+/// 网盘文件行：点击打开文件夹（文件只提示），向左滑动露出「下载 / 重命名 / 删除」按钮。
 /// 滑动不会自动触发操作，必须点击按钮；同一列表同时只展开一行。
 private struct SwipeFileRow: View {
     let file: PanFile
@@ -539,10 +582,11 @@ private struct SwipeFileRow: View {
     @Binding var openedKey: String?
     let onTap: () -> Void
     let onDownload: () -> Void
+    let onRename: () -> Void
     let onDelete: () -> Void
 
     @State private var offset: CGFloat = 0
-    private let actionWidth: CGFloat = 148
+    private let actionWidth: CGFloat = 220
 
     private var key: String { file.path ?? "\(file.id)" }
 
@@ -553,6 +597,10 @@ private struct SwipeFileRow: View {
                 actionButton("下载", icon: "arrow.down.to.line", color: Color.palBlue) {
                     close()
                     onDownload()
+                }
+                actionButton("重命名", icon: "pencil", color: Color.palWarn) {
+                    close()
+                    onRename()
                 }
                 actionButton("删除", icon: "trash.fill", color: Color.palBad) {
                     close()

@@ -603,6 +603,12 @@ struct PalAPI {
         try await post(PanDeleted.self, .pan, "/api/delete", ["paths": paths], timeout: 45)
     }
 
+    /// 重命名网盘文件/文件夹（newname 只填新名称，不带目录）
+    func panRename(path: String, newname: String) async throws -> PanRenamed {
+        try await post(PanRenamed.self, .pan, "/api/rename",
+                       ["path": path, "newname": newname], timeout: 45)
+    }
+
     /// 解析百度网盘分享链接；失败时服务端也会返回 200 + ok=false，方便直接展示 error
     func panShareInspect(url: String, pwd: String) async throws -> PanShareInspect {
         try await post(PanShareInspect.self, .pan, "/api/share/inspect",
