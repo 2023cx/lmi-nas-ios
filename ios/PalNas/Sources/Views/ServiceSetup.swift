@@ -579,7 +579,7 @@ struct VideoSettingsSheet: View {
     private var scrapeConfigCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             SetupTitle(text: "刮削设置")
-            NoteLine(text: "自动 = 豆瓣 → TMDB → MetaTube。豆瓣默认可用；NAS 连不上 api.themoviedb.org 时，在「HTTP 代理」里填代理地址即可走 TMDB 兜底。MetaTube 用于番号类影片，需要先在 Docker 里跑 metatube-server 容器。")
+            NoteLine(text: "自动 = TMDB → 豆瓣 → MetaTube：先查 TMDB（配了 Key 才走），没结果或连不上再降级豆瓣，最后用 MetaTube 兜底（仅番号类影片，需先在 Docker 里跑 metatube-server 容器）。NAS 连不上 api.themoviedb.org 时，在「HTTP 代理」里填代理地址即可让 TMDB 生效。")
 
             SegmentPills(items: [
                 Pill(id: "auto", title: "自动"),
