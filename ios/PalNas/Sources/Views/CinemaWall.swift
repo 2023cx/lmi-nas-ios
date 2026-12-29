@@ -147,7 +147,7 @@ struct VideosView: View {
                 Button { Task { await rescan(full: false) } } label: { Label("扫描媒体目录", systemImage: "arrow.triangle.2.circlepath") }
                 Button { pickRandom() } label: { Label("随机选一部", systemImage: "shuffle") }
                     .disabled(discover ? index.cards.isEmpty : results.isEmpty)
-                Toggle("精选自动轮播", isOn: $rotate)
+                Toggle("顶部自动轮播", isOn: $rotate)
                 Divider()
                 Button { open(.library, state: .untagged) } label: { Label("未刮削 · \(index.pending)", systemImage: "wand.and.stars") }
                 Button { open(.library, state: .noPoster) } label: { Label("缺少海报", systemImage: "photo") }
@@ -197,7 +197,8 @@ struct VideosView: View {
                 let on = tab == section
                 Button { open(section) } label: {
                     VStack(spacing: 7) {
-                        Text(section.rawValue).font(.system(size: on ? 17 : 15, weight: on ? .bold : .medium))
+                        Text(section.rawValue).font(.system(size: on ? 16 : 14.5, weight: on ? .bold : .medium))
+                            .lineLimit(1).minimumScaleFactor(0.72)
                             .foregroundColor(on ? .white : CinemaPalette.muted)
                         Capsule().fill(on ? CinemaPalette.ice : Color.clear).frame(width: 18, height: 3)
                     }.frame(maxWidth: .infinity, minHeight: 42).contentShape(Rectangle())
@@ -598,7 +599,7 @@ private struct CinemaSpotlight: View {
             Button { details(card) } label: { Color.clear.contentShape(Rectangle()) }.accessibilityLabel("查看\(card.wallTitle)详情")
             VStack(alignment: .leading, spacing: 9) {
                 HStack {
-                    Label("影库精选", systemImage: "sparkles").font(.caption.bold()).foregroundColor(CinemaPalette.gold)
+                    Label("最新上映", systemImage: "clock").font(.caption.bold()).foregroundColor(CinemaPalette.gold)
                         .padding(.horizontal, 10).padding(.vertical, 6).background(.black.opacity(0.45), in: Capsule())
                     Spacer()
                     if let rating = card.scoreLabel {

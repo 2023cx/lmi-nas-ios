@@ -356,6 +356,7 @@ struct VideoCard: Decodable, Identifiable {
     var season: Int?
     var episode: Int?
     var year: Int?
+    var release_date: String?
     var runtime: Double?
     var w: Int?
     var h: Int?

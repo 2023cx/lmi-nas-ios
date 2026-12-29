@@ -37,10 +37,20 @@ extension VideoCard {
     }
     var yearLabel: String? { year.flatMap { $0 > 0 ? String($0) : nil } }
     var scoreLabel: String? { rating.flatMap { $0 > 0 ? String(format: "%.1f", $0) : nil } }
+    /// 上映/首播日期排序键：精确日期用 YYYYMMDD；只有年份时用 YYYY0000（排在同年的精确日期之后，避免没回填日期的被挤到前面）
+    var releaseKey: Int {
+        let parts = (release_date ?? "").split(separator: "-")
+        if parts.count >= 3, let y = Int(parts[0]), let m = Int(parts[1]), let d = Int(parts[2]),
+           y > 0, (1...12).contains(m), (1...31).contains(d) {
+            return y * 10000 + m * 100 + d
+        }
+        if let y = year, y > 0 { return y * 10000 }
+        return 0
+    }
 }
 
 enum CinemaTab: String, CaseIterable {
-    case discover = "精选", library = "片库", movies = "电影", shows = "剧集", saved = "想看"
+    case discover = "最新上映", library = "片库", movies = "电影", shows = "剧集", saved = "想看"
 }
 
 enum CinemaSort: String, CaseIterable {
@@ -87,13 +97,18 @@ struct CinemaIndex {
         pending = unique.filter { !$0.isScraped }.count
         let byDate = Self.sorted(unique, by: .recent)
         let rated = Self.sorted(unique.filter { ($0.rating ?? 0) > 0 }, by: .rating)
-        let curated = byDate.filter { $0.isScraped || $0.posterPath != nil || $0.scenePath != nil }
-        let candidates = curated.isEmpty ? byDate : curated
-        let hero = Self.sorted(candidates, by: .rating)
-        let withScenes = hero.filter { $0.scenePath != nil }
-        let withPosters = hero.filter { $0.scenePath == nil && $0.posterPath != nil }
-        let art = withScenes + withPosters
-        featured = Array((art.isEmpty ? hero : art).prefix(6))
+        // 顶部轮播：最新上映（电影/剧集混排），按精确上映/首播日期从新到旧；没回填日期的按年份兜底。
+        // 优先挑有图（背景图或海报）的，凑不够 6 部再按日期顺序用其余影片补足。
+        let newest = unique.filter { $0.releaseKey > 0 }.sorted { a, b in
+            let ak = a.releaseKey, bk = b.releaseKey
+            if ak != bk { return ak > bk }
+            let at = a.added ?? 0, bt = b.added ?? 0
+            return at == bt ? a.id > b.id : at > bt
+        }
+        let withArt = newest.filter { $0.scenePath != nil || $0.posterPath != nil }
+        let plain = newest.filter { $0.scenePath == nil && $0.posterPath == nil }
+        let artLead = Array(withArt.prefix(6))
+        featured = artLead.count >= 6 ? artLead : Array((withArt + plain).prefix(6))
         recent = Array(byDate.filter { ($0.added ?? 0) > 0 }.prefix(14))
         ranked = Array(rated.prefix(10))
         shows = Array(byDate.filter(\.isShow).prefix(12))
