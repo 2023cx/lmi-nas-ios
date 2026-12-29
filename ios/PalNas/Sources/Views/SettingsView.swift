@@ -37,6 +37,11 @@ struct SettingsView: View {
                     row("power", "电源与重启", "重启 / 关机")
                 }
                 NavigationLink {
+                    BatteryCareView().environmentObject(app)
+                } label: {
+                    row("battery.75", "电池保养", "总开关 · 充满停充 / 低电恢复")
+                }
+                NavigationLink {
                     NasServicesView().environmentObject(app)
                 } label: {
                     row("slider.horizontal.3", "服务管理", "共享 · GUI · 控制台 · 对时")
@@ -54,7 +59,7 @@ struct SettingsView: View {
             } header: {
                 Text("NAS 设备")
             } footer: {
-                Text("直接管理 NAS 的电源、后台服务、共享设置与运行日志；修改共享密码会立即生效。")
+                Text("直接管理 NAS 的电源、电池保养、后台服务、共享设置与运行日志；修改共享密码会立即生效。")
             }
 
             Section {
