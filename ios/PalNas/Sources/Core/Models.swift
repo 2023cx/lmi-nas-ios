@@ -396,6 +396,17 @@ struct VideoList: Decodable {
     var files: Int?
     var bytes: Int64?
     var roots: [String]?
+    var source: String?
+    var pan_dir: String?
+}
+
+/// GET/POST /api/source：影音库影片源（local 本地影库 / pan 百度网盘）
+struct VideoSourceState: Decodable {
+    var ok: Bool?
+    var source: String?
+    var pan_dir: String?
+    var changed: Bool?
+    var error: String?
 }
 
 struct SeriesDetail: Decodable {
@@ -626,6 +637,10 @@ struct ScanState: Decodable {
     var errors: Int?
     var percent: Int?
     var current: String?
+    var phase: String?
+    var listed: Int?
+    var found: Int?
+    var stopped: Bool?
 }
 
 struct ScanStatus: Decodable {

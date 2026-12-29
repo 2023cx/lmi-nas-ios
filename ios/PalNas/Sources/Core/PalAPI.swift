@@ -573,6 +573,20 @@ struct PalAPI {
         try await post(VideoRoots.self, .video, "/api/roots", ["action": "remove", "path": path])
     }
 
+    // MARK: - 影片源（本地影库 / 百度网盘）
+
+    func videoSource() async throws -> VideoSourceState {
+        try await get(VideoSourceState.self, .video, "/api/source")
+    }
+
+    /// source 为 local / pan；pan 时可同时传 panDir 设置刮削目录（传 nil 沿用服务端已保存目录）
+    @discardableResult
+    func videoSourceSet(source: String, panDir: String? = nil) async throws -> VideoSourceState {
+        var body: [String: Any] = ["source": source]
+        if let panDir = panDir { body["pan_dir"] = panDir }
+        return try await post(VideoSourceState.self, .video, "/api/source", body)
+    }
+
     @discardableResult
     func videoScanStart(full: Bool) async throws -> ScanStatus {
         try await post(ScanStatus.self, .video, "/api/scan", ["full": full])

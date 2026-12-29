@@ -43,6 +43,8 @@ struct VideosView: View {
     @State private var resume: [String: PlayHistory] = [:]
     @State private var history: [PlayHistory] = []
     @State private var roots: [String] = []
+    @State private var source = "local"
+    @State private var panDir = ""
     @State private var files = 0
     @State private var bytes: Int64?
     @State private var loading = false
@@ -117,6 +119,7 @@ struct VideosView: View {
                         activeServer = server
                         loadToken = UUID(); historyToken = UUID(); scanWatcher.stop()
                         index = CinemaIndex(); saved = []; results = []; history = []; resume = [:]
+                        roots = []; source = "local"; panDir = ""
                         loaded = false; error = nil; open(.discover)
                     }
                     shelf.attach(server)
@@ -141,6 +144,7 @@ struct VideosView: View {
             Menu {
                 Button { showSettings = true } label: { Label("影音设置与刮削", systemImage: "gearshape") }
                 Button { Task { await load() } } label: { Label("刷新影库", systemImage: "arrow.clockwise") }
+                Button { Task { await rescan(full: false) } } label: { Label("扫描媒体目录", systemImage: "arrow.triangle.2.circlepath") }
                 Button { pickRandom() } label: { Label("随机选一部", systemImage: "shuffle") }
                     .disabled(discover ? index.cards.isEmpty : results.isEmpty)
                 Toggle("精选自动轮播", isOn: $rotate)
@@ -220,8 +224,15 @@ struct VideosView: View {
                 HStack {
                     ProgressView().tint(CinemaPalette.ice)
                     VStack(alignment: .leading) {
-                        Text("扫描中 · \(scan.done ?? 0) / \(scan.total ?? 0)")
-                        Text(scan.current ?? "读取媒体目录").lineLimit(1).foregroundColor(CinemaPalette.muted)
+                        if scan.phase == "list" {
+                            Text("读取网盘目录 · 发现 \(scan.found ?? 0) 个视频")
+                            Text("已列出 \(scan.listed ?? 0) 个目录"
+                                 + (scan.current?.isEmpty == false ? " · \(scan.current!)" : ""))
+                                .lineLimit(1).foregroundColor(CinemaPalette.muted)
+                        } else {
+                            Text("扫描中 · \(scan.done ?? 0) / \(scan.total ?? 0)")
+                            Text(scan.current ?? "读取媒体目录").lineLimit(1).foregroundColor(CinemaPalette.muted)
+                        }
                     }
                     Spacer(); Image(systemName: "chevron.right")
                 }.font(.caption).padding(12).background(CinemaPalette.panel, in: RoundedRectangle(cornerRadius: 12))
@@ -240,11 +251,37 @@ struct VideosView: View {
     }
 
     private var emptyLibrary: some View {
-        VStack(spacing: 16) {
-            Image(systemName: "film.stack").font(.largeTitle).foregroundColor(CinemaPalette.ice)
-            Text(roots.isEmpty ? "还没有设置媒体目录" : "暂时没有扫描到影片")
-            Button(roots.isEmpty ? "添加媒体目录" : "扫描媒体目录") { showSettings = true }.buttonStyle(.borderedProminent)
+        let pan = source == "pan"
+        let empty = pan ? panDir.isEmpty : roots.isEmpty
+        let title = pan
+            ? (panDir.isEmpty ? "还没有选择百度网盘刮削目录" : "百度网盘目录还没有扫描到影片")
+            : (roots.isEmpty ? "还没有设置媒体目录" : "暂时没有扫描到影片")
+        let action = pan ? (panDir.isEmpty ? "选择网盘目录" : "扫描网盘目录") : (roots.isEmpty ? "添加媒体目录" : "扫描媒体目录")
+        return VStack(spacing: 16) {
+            Image(systemName: pan ? "icloud.and.arrow.down" : "film.stack").font(.largeTitle).foregroundColor(CinemaPalette.ice)
+            Text(title)
+            if empty {
+                Button(action) { showSettings = true }.buttonStyle(.borderedProminent)
+            } else {
+                HStack(spacing: 10) {
+                    Button("扫描新增") { Task { await rescan(full: false) } }.buttonStyle(.borderedProminent)
+                    Button(action) { showSettings = true }.buttonStyle(.bordered)
+                }
+            }
         }.frame(maxWidth: .infinity).padding(.vertical, 60)
+    }
+
+    /// 触发当前影片源扫描（本地媒体目录或百度网盘目录），扫完自动重读片库
+    @MainActor private func rescan(full: Bool) async {
+        guard let api = app.api else { return }
+        do {
+            let d = try await api.videoScanStart(full: full)
+            scanWatcher.scan = d.scan
+            scanWatcher.onFinished = { Task { await load() } }
+            scanWatcher.attach(api)
+        } catch {
+            self.error = "扫描失败：\(error.localizedDescription)"
+        }
     }
 
     @ViewBuilder private var discovery: some View {
@@ -398,6 +435,8 @@ struct VideosView: View {
             let built = await Task.detached(priority: .userInitiated) { CinemaIndex(cards) }.value
             guard token == loadToken, app.server == api.server, !Task.isCancelled else { return }
             index = built; files = list.files ?? 0; bytes = list.bytes; roots = list.roots ?? []
+            source = list.source == "pan" ? "pan" : "local"
+            panDir = list.pan_dir ?? ""
             loaded = true; error = nil; scanWatcher.attach(api)
             resume = index.resumeIndex(history); rebuildSaved()
             await loadHistory()

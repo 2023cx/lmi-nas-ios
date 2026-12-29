@@ -619,7 +619,9 @@ struct SeriesView: View {
         if let v = d.vcodec, !v.isEmpty { codecs.append(v.uppercased()) }
         if let a = d.acodec, !a.isEmpty { codecs.append(a.uppercased()) }
         if !codecs.isEmpty { rows.append(("编码", codecs.joined(separator: " / "))) }
-        if let p = d.path, !p.isEmpty { rows.append(("路径", p)) }
+        if let p = d.path, !p.isEmpty {
+            rows.append(("路径", p.hasPrefix("pan:") ? "百度网盘 " + String(p.dropFirst(4)) : p))
+        }
         return rows
     }
 

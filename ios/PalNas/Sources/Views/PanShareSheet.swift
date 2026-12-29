@@ -1838,6 +1838,9 @@ struct PanDirPickerSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     let initialDir: String
+    let pickerTitle: String
+    let actionTitle: String
+    let newFolderHint: String
     let onPick: (String) -> Void
 
     @State private var path: String
@@ -1847,9 +1850,16 @@ struct PanDirPickerSheet: View {
     @State private var showNewFolder = false
     @State private var newFolderName = ""
 
-    init(initialDir: String, onPick: @escaping (String) -> Void) {
+    init(initialDir: String,
+         title: String = "选择转存目录",
+         actionTitle: String = "转存到这里",
+         newFolderHint: String = "该文件夹会在转存时自动创建",
+         onPick: @escaping (String) -> Void) {
         let d = panNormalizeDir(initialDir)
         self.initialDir = d
+        self.pickerTitle = title
+        self.actionTitle = actionTitle
+        self.newFolderHint = newFolderHint
         self.onPick = onPick
         _path = State(initialValue: d)
     }
@@ -1880,7 +1890,7 @@ struct PanDirPickerSheet: View {
                             Text("这里没有子文件夹")
                                 .font(.system(size: 13.5, weight: .medium))
                                 .foregroundColor(Color.palText)
-                            Text("可以直接转存到当前目录，或新建一个文件夹。")
+                            Text("可以选择当前目录，或新建一个文件夹。")
                                 .font(.system(size: 12))
                                 .foregroundColor(Color.palMuted)
                                 .multilineTextAlignment(.center)
@@ -1899,7 +1909,7 @@ struct PanDirPickerSheet: View {
             .scrollDismissesKeyboard(.interactively)
             .refreshable { await load() }
             .background(Color.palBg.ignoresSafeArea())
-            .navigationTitle("选择转存目录")
+            .navigationTitle(pickerTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
@@ -1923,7 +1933,7 @@ struct PanDirPickerSheet: View {
                 Button("取消", role: .cancel) { newFolderName = "" }
                 Button("选择") { pickNewFolder() }
             } message: {
-                Text("该文件夹会在转存时自动创建")
+                Text(newFolderHint)
             }
         }
     }
@@ -2048,7 +2058,7 @@ struct PanDirPickerSheet: View {
                     showNewFolder = true
                 }
                 .frame(width: 118)
-                PillButton(title: "转存到这里", primary: true) {
+                PillButton(title: actionTitle, primary: true) {
                     onPick(panNormalizeDir(path))
                     dismiss()
                 }

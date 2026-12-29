@@ -200,6 +200,16 @@ struct VideoSettingsSheet: View {
 
     @StateObject private var watcher = ScanWatcher()
 
+    @State private var source = "local"
+    @State private var panDir = ""
+    @State private var pan: PanStatus?
+    @State private var sourceBusy = false
+    @State private var showPanSetup = false
+    @State private var showPanPicker = false
+    @State private var pickAfterLogin = false
+    @State private var sourceNote = ""
+    @State private var sourceNoteColor: Color = .palMuted
+
     @State private var roots: [String] = []
     @State private var newRoot = ""
     @State private var busy = false
@@ -222,6 +232,7 @@ struct VideoSettingsSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
+                    sourceCard
                     rootsCard
                     scrapeCard
                     scrapeConfigCard
@@ -237,6 +248,21 @@ struct VideoSettingsSheet: View {
                     Button("完成") { dismiss() }
                 }
             }
+            .sheet(isPresented: $showPanSetup) {
+                PanSetupSheet {
+                    Task { await panSetupClosed() }
+                }
+                .environmentObject(app)
+            }
+            .sheet(isPresented: $showPanPicker) {
+                PanDirPickerSheet(initialDir: panDir,
+                                  title: "选择刮削目录",
+                                  actionTitle: "选为刮削目录",
+                                  newFolderHint: "扫描时会读取这个文件夹") { picked in
+                    Task { await applyPanDir(picked) }
+                }
+                .environmentObject(app)
+            }
             .task { await bootstrap() }
             .onDisappear {
                 watcher.stop()
@@ -245,12 +271,151 @@ struct VideoSettingsSheet: View {
         }
     }
 
+    // MARK: 影片源（本地影库 / 百度网盘）
+
+    private var sourceCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SetupTitle(text: "影片源")
+            NoteLine(text: "本地影库扫描 NAS 媒体目录；百度网盘直接读取网盘里的视频，不占用 NAS 空间。切换后点下方「扫描新增」入库。")
+
+            sourceRow(title: "本地影库",
+                      sub: "默认 · NAS 媒体目录中的本地影片",
+                      on: source == "local") {
+                Task { await switchLocal() }
+            }
+            Divider().overlay(Color.palLine)
+            sourceRow(title: "百度网盘",
+                      sub: panSubtitle,
+                      on: source == "pan") {
+                Task { await openBaidu() }
+            }
+            if !sourceNote.isEmpty {
+                NoteLine(text: sourceNote, color: sourceNoteColor)
+            }
+        }
+        .cardBackground(padding: 14)
+    }
+
+    private var panSubtitle: String {
+        let dir = panDir.trimmingCharacters(in: .whitespaces)
+        let prefix = dir.isEmpty ? "" : "刮削目录：\(dir) · "
+        guard let p = pan else {
+            return dir.isEmpty ? "点按检查登录状态" : "刮削目录：\(dir)"
+        }
+        if p.logged_in == true && p.token_valid == true {
+            return dir.isEmpty ? "已登录 · 点按选择刮削目录" : "刮削目录：\(dir)"
+        }
+        return prefix + "未登录 · 点按扫码登录"
+    }
+
+    private func sourceRow(title: String, sub: String, on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title)
+                        .font(.system(size: 14.5, weight: .medium))
+                        .foregroundColor(Color.palText)
+                    Text(sub)
+                        .font(.system(size: 11.5))
+                        .foregroundColor(Color.palMuted)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                }
+                Spacer(minLength: 8)
+                Text(on ? "当前使用" : "选择")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundColor(on ? .white : Color.palMuted)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(on ? Color.palBlue : Color.palField))
+            }
+            .padding(.vertical, 5)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(CardButtonStyle())
+        .disabled(sourceBusy)
+    }
+
+    @MainActor
+    private func switchLocal() async {
+        guard let api = app.api else { return }
+        sourceBusy = true
+        defer { sourceBusy = false }
+        do {
+            let r = try await api.videoSourceSet(source: "local")
+            source = r.source == "pan" ? "pan" : "local"
+            panDir = r.pan_dir ?? panDir
+            sourceNote = r.changed == true ? "已切换到本地影库，点「扫描新增」更新影片" : "当前已是本地影库"
+            sourceNoteColor = .palOk
+        } catch {
+            sourceNote = "切换失败：\(error.localizedDescription)"
+            sourceNoteColor = .palBad
+        }
+    }
+
+    @MainActor
+    private func openBaidu() async {
+        guard let api = app.api else { return }
+        sourceBusy = true
+        let st = try? await api.panStatus()
+        sourceBusy = false
+        pan = st
+        if st?.logged_in == true && st?.token_valid == true {
+            pickAfterLogin = false
+            showPanPicker = true
+        } else {
+            pickAfterLogin = true
+            sourceNote = st == nil ? "读取百度网盘状态失败，请检查网盘服务" : "先扫码登录百度网盘，登录后选择刮削目录"
+            sourceNoteColor = st == nil ? .palBad : .palWarn
+            showPanSetup = true
+        }
+    }
+
+    @MainActor
+    private func panSetupClosed() async {
+        guard let api = app.api else { return }
+        let st = try? await api.panStatus()
+        pan = st
+        guard pickAfterLogin else { return }
+        pickAfterLogin = false
+        if st?.logged_in == true && st?.token_valid == true {
+            sourceNote = "已登录百度网盘，请选择刮削目录"
+            sourceNoteColor = .palOk
+            try? await Task.sleep(nanoseconds: 450_000_000)
+            showPanPicker = true
+        }
+    }
+
+    @MainActor
+    private func applyPanDir(_ picked: String) async {
+        guard let api = app.api else { return }
+        sourceBusy = true
+        defer { sourceBusy = false }
+        do {
+            let r = try await api.videoSourceSet(source: "pan", panDir: picked)
+            source = r.source == "local" ? "local" : "pan"
+            panDir = r.pan_dir ?? picked
+            sourceNote = "已切换到百度网盘，刮削目录：\(panDir)"
+            sourceNoteColor = .palOk
+        } catch {
+            sourceNote = "设置失败：\(error.localizedDescription)"
+            sourceNoteColor = .palBad
+        }
+    }
+
     // MARK: 媒体目录 + 扫描
 
     private var rootsCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             SetupTitle(text: "媒体目录")
-            NoteLine(text: "扫描这些目录下的视频文件，可以有多层子目录。")
+            if source == "pan" {
+                NoteLine(text: panDir.isEmpty
+                         ? "当前影片源是百度网盘，还没有选择刮削目录，请在上方点「百度网盘」选择目录。"
+                         : "当前影片源是百度网盘，扫描时读取 \(panDir)；下面的本地媒体目录暂不参与扫描。",
+                         color: Color.palBlue)
+            } else {
+                NoteLine(text: "扫描这些目录下的视频文件，可以有多层子目录。")
+            }
 
             if roots.isEmpty {
                 NoteLine(text: "还没有媒体目录，先在下面添加一个", color: .palWarn)
@@ -321,24 +486,36 @@ struct VideoSettingsSheet: View {
     private var scanBlock: some View {
         if let s = watcher.scan {
             if s.running == true {
-                Bar(value: Double(s.percent ?? 0) / 100)
-                HStack(spacing: 8) {
-                    Text("扫描中 \(s.done ?? 0) / \(s.total ?? 0)")
+                if s.phase == "list" {
+                    Text("正在读取网盘目录")
                         .font(.system(size: 12, weight: .medium, design: .rounded))
                         .foregroundColor(Color.palBlue)
-                    Spacer(minLength: 6)
-                    if !watcher.ffmpeg {
-                        Text("没装 ffmpeg，缩略图和时长会缺失")
-                            .font(.system(size: 10.5))
-                            .foregroundColor(Color.palWarn)
+                    Text("已列出 \(s.listed ?? 0) 个目录 · 发现 \(s.found ?? 0) 个视频"
+                         + (s.current?.isEmpty == false ? " · \(s.current!)" : ""))
+                        .font(.system(size: 11))
+                        .foregroundColor(Color.palMuted)
+                        .lineLimit(2)
+                } else {
+                    Bar(value: Double(s.percent ?? 0) / 100)
+                    HStack(spacing: 8) {
+                        Text("扫描中 \(s.done ?? 0) / \(s.total ?? 0)")
+                            .font(.system(size: 12, weight: .medium, design: .rounded))
+                            .foregroundColor(Color.palBlue)
+                        Spacer(minLength: 6)
+                        if !watcher.ffmpeg {
+                            Text("没装 ffmpeg，缩略图和时长会缺失")
+                                .font(.system(size: 10.5))
+                                .foregroundColor(Color.palWarn)
+                        }
                     }
+                    Text(s.current?.isEmpty == false ? s.current! : "枚举目录…")
+                        .font(.system(size: 11))
+                        .foregroundColor(Color.palMuted)
+                        .lineLimit(1)
                 }
-                Text(s.current?.isEmpty == false ? s.current! : "枚举目录…")
-                    .font(.system(size: 11))
-                    .foregroundColor(Color.palMuted)
-                    .lineLimit(1)
-            } else if (s.total ?? 0) > 0 {
-                NoteLine(text: "上次扫描：\(s.total ?? 0) 个文件 · 新增 \(s.added ?? 0) · 更新 \(s.updated ?? 0) · 移除 \(s.removed ?? 0)"
+            } else if (s.total ?? 0) > 0 || s.stopped == true {
+                NoteLine(text: (s.stopped == true ? "上次扫描已手动停止：" : "上次扫描：")
+                          + "\(s.total ?? 0) 个文件 · 新增 \(s.added ?? 0) · 更新 \(s.updated ?? 0) · 移除 \(s.removed ?? 0)"
                           + ((s.errors ?? 0) > 0 ? " · 失败 \(s.errors ?? 0)" : ""))
             }
         }
@@ -459,6 +636,11 @@ struct VideoSettingsSheet: View {
     private func bootstrap() async {
         guard let api = app.api else { return }
         watcher.attach(api)
+        if let src = try? await api.videoSource() {
+            source = src.source == "pan" ? "pan" : "local"
+            panDir = src.pan_dir ?? ""
+        }
+        pan = try? await api.panStatus()
         if let r = try? await api.videoRoots() {
             roots = r.roots ?? []
         }
@@ -506,8 +688,9 @@ struct VideoSettingsSheet: View {
     @MainActor
     private func startScan(full: Bool) async {
         guard let api = app.api else { return }
-        guard !roots.isEmpty else {
-            say("先添加一个媒体目录", .palWarn)
+        let panMode = source == "pan"
+        guard panMode ? !panDir.trimmingCharacters(in: .whitespaces).isEmpty : !roots.isEmpty else {
+            say(panMode ? "先在「影片源」里选择百度网盘刮削目录" : "先添加一个媒体目录", .palWarn)
             return
         }
         busy = true
