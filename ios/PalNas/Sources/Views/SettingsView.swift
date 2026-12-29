@@ -32,6 +32,33 @@ struct SettingsView: View {
 
             Section {
                 NavigationLink {
+                    NasPowerView().environmentObject(app)
+                } label: {
+                    row("power", "电源与重启", "重启 / 关机")
+                }
+                NavigationLink {
+                    NasServicesView().environmentObject(app)
+                } label: {
+                    row("slider.horizontal.3", "服务管理", "共享 · GUI · 控制台 · 对时")
+                }
+                NavigationLink {
+                    NasShareView().environmentObject(app)
+                } label: {
+                    row("network", "网络与共享", "WiFi · SMB / WebDAV")
+                }
+                NavigationLink {
+                    NasLogsView().environmentObject(app)
+                } label: {
+                    row("doc.text", "日志", "7 类服务日志")
+                }
+            } header: {
+                Text("NAS 设备")
+            } footer: {
+                Text("直接管理 NAS 的电源、后台服务、共享设置与运行日志；修改共享密码会立即生效。")
+            }
+
+            Section {
+                NavigationLink {
                     SystemUpdateView().environmentObject(app)
                 } label: {
                     row("arrow.down.circle", "系统更新", "检查并安装")
@@ -40,6 +67,18 @@ struct SettingsView: View {
                 Text("系统")
             } footer: {
                 Text("从 nas.fush.top 取最新版本号，用浏览器下载更新包后在这里导入，装完 NAS 会自动重启。")
+            }
+
+            Section {
+                NavigationLink {
+                    NasFactoryResetView().environmentObject(app)
+                } label: {
+                    row("exclamationmark.triangle", "恢复出厂设置", "清空数据盘")
+                }
+            } header: {
+                Text("危险操作")
+            } footer: {
+                Text("恢复出厂会清空 NAS 数据盘，且必须在本机 NAS 设置页确认；申请发出后 2 分钟内未确认会自动失效。")
             }
 
             Section {

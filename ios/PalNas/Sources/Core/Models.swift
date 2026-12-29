@@ -73,6 +73,7 @@ struct ServerStatus: Decodable {
         var usb_present: Bool?
     }
     struct Wifi: Decodable { var ssid: String?; var ip: String?; var signal: String?; var rate: String? }
+    struct Screen: Decodable { var dpms: String?; var brightness: String? }
     struct Ports: Decodable {
         var http: Int?
         var album: Int?
@@ -93,6 +94,7 @@ struct ServerStatus: Decodable {
     var disk: Disks?
     var battery: Battery?
     var wifi: Wifi?
+    var screen: Screen?
     var services: [String: Bool]?
     var ports: Ports?
 }
@@ -122,6 +124,40 @@ struct BatteryCareResp: Decodable {
     var low: Int?
     var high: Int?
     var msg: String?
+}
+
+// MARK: - NAS 系统（电源 / 服务 / 共享 / 日志 / 恢复出厂）
+
+/// 通用动作返回：/api/power、/api/service、/api/nas/config 写操作、/api/factory-request 等
+struct ActionResp: Decodable {
+    var ok: Bool?
+    var msg: String?
+    var error: String?
+    var expires: Int?
+}
+
+struct NasShareInfo: Decodable {
+    var addr: String?
+    var path: String?
+    var user: String?
+    var changed: Bool?
+    var running: Bool?
+}
+
+struct NasConfigResp: Decodable {
+    var ok: Bool?
+    var smb: NasShareInfo?
+    var webdav: NasShareInfo?
+    var note: String?
+    var error: String?
+}
+
+struct LogResp: Decodable {
+    var ok: Bool?
+    var name: String?
+    var path: String?
+    var text: String?
+    var error: String?
 }
 
 // MARK: - 应用中心（与安卓 AppsView / AppDetail 对应）

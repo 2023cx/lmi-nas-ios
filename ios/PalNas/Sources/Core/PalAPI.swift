@@ -98,12 +98,14 @@ struct PalAPI {
 
     private func post<T: Decodable>(_ type: T.Type, _ port: PalPort, _ path: String,
                                     _ body: [String: Any], auth: Bool = true,
-                                    timeout: TimeInterval = 20) async throws -> T {
+                                    timeout: TimeInterval = 20,
+                                    headers: [String: String] = [:]) async throws -> T {
         guard let u = url(port, path, auth: auth) else { throw PalError("地址不正确") }
         var req = URLRequest(url: u)
         req.httpMethod = "POST"
         authorize(&req, port, auth: auth)
         req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
         let data = try await send(req, timeout: timeout)
         do {
@@ -152,6 +154,44 @@ struct PalAPI {
 
     func changeAccount(user: String, pass: String) async throws -> SimpleOK {
         try await post(SimpleOK.self, .web, "/api/account", ["user": user, "pass": pass])
+    }
+
+    // MARK: - NAS 系统（P0：电源 / 服务 / 共享 / 日志 / 恢复出厂）
+
+    /// 重启或关机：action 只能是 reboot / shutdown
+    func power(action: String) async throws -> ActionResp {
+        try await post(ActionResp.self, .web, "/api/power", ["action": action], timeout: 15)
+    }
+
+    /// 服务启停：name 为 nas / gui / palweb / timesync，action 为 start / stop / restart
+    func service(name: String, action: String) async throws -> ActionResp {
+        try await post(ActionResp.self, .web, "/api/service",
+                       ["name": name, "action": action], timeout: 20)
+    }
+
+    /// SMB / WebDAV 共享配置：地址、账号、运行状态
+    func nasConfig() async throws -> NasConfigResp {
+        try await get(NasConfigResp.self, .web, "/api/nas/config")
+    }
+
+    /// 改共享密码（target=smb/webdav）或启停（action=start/stop，target=smb/webdav/all）
+    func nasConfigSet(action: String, target: String, pass: String? = nil) async throws -> ActionResp {
+        var body: [String: Any] = ["action": action, "target": target]
+        if let pass = pass { body["pass"] = pass }
+        return try await post(ActionResp.self, .web, "/api/nas/config", body, timeout: 30)
+    }
+
+    /// 读取某类日志末尾若干行（name 见 NasLogsView.sources）
+    func logTail(name: String, lines: Int = 200) async throws -> LogResp {
+        try await get(LogResp.self, .web, "/api/log",
+                      ["name": name, "lines": "\(lines)"])
+    }
+
+    /// 恢复出厂：只发申请，须在 NAS 本机 2 分钟内确认；服务端要求带 X-PAL-Action 头
+    func factoryRequest(password: String) async throws -> ActionResp {
+        try await post(ActionResp.self, .web, "/api/factory-request",
+                       ["password": password], timeout: 20,
+                       headers: ["X-PAL-Action": "factory-request"])
     }
 
     // MARK: - 应用中心（：80 /api/apps/*）
