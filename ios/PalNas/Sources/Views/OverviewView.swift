@@ -206,7 +206,7 @@ struct OverviewView: View {
         .accessibilityValue(Text("已用 \(Fmt.bytes(used))，共 \(Fmt.bytes(total))"))
     }
 
-    /// 电池保养卡：开关 + 最低/最高阈值（电量 ≤ low 恢复充电，≥ high 停止充电）
+    /// 电池保养卡：总开关 + 最低/最高阈值（总开关打开后阈值才执行；电量 ≤ low 恢复充电，≥ high 停止充电）
     private func batteryCareCard(_ s: ServerStatus) -> some View {
         let b = s.battery
         let care = careOverride ?? (b?.care ?? false)
@@ -214,12 +214,12 @@ struct OverviewView: View {
         let low = careLowDraft ?? (b?.care_low ?? 10)
         let high = careHighDraft ?? (b?.care_high ?? 100)
         let drafting = careLowDraft != nil || careHighDraft != nil
-        var phaseText = "未开启"
+        var phaseText = "已关闭（阈值不执行，正常充电）"
         if care {
             switch phase {
-            case "drain": phaseText = "放电中（已停充）"
-            case "charge": phaseText = "充电中"
-            default: phaseText = "等待尾插"
+            case "drain": phaseText = "已打开 · 放电中（已停充）"
+            case "charge": phaseText = "已打开 · 充电中"
+            default: phaseText = "已打开 · 等待尾插"
             }
         }
         let usbMissing = care && !(b?.usb_present ?? true)
@@ -230,11 +230,16 @@ struct OverviewView: View {
                 Image(systemName: "battery.75").foregroundColor(.palBlue).frame(width: 18)
                 Text("电池保养").fontWeight(.semibold).foregroundColor(.palText)
                 Spacer(minLength: 2)
+                Text("总开关").font(.system(size: 11.5)).foregroundColor(.palMuted)
                 Toggle("", isOn: Binding(
                     get: { care },
                     set: { v in
                         careOverride = v
                         careNotice = nil
+                        if !v {
+                            careLowDraft = nil
+                            careHighDraft = nil
+                        }
                         Task { await careSet(on: v) }
                     }))
                 .labelsHidden()
@@ -242,7 +247,7 @@ struct OverviewView: View {
             }
             .font(.system(size: 14))
 
-            Text("状态：\(phaseText)" + (usbMissing ? " · 尾插未连接" : ""))
+            Text("总开关：\(phaseText)" + (usbMissing ? " · 尾插未连接" : ""))
                 .font(.system(size: 12))
                 .foregroundColor(.palMuted)
 
@@ -257,7 +262,9 @@ struct OverviewView: View {
                         .foregroundColor(.palText)
                         .monospacedDigit()
                 }
+                .disabled(!care || careBusy)
             }
+            .opacity(care ? 1 : 0.45)
             HStack(spacing: 10) {
                 Text("最高电量").font(.system(size: 13)).foregroundColor(.palText)
                 Text("≥ 此值停止充电").font(.system(size: 11.5)).foregroundColor(.palMuted)
@@ -269,8 +276,12 @@ struct OverviewView: View {
                         .foregroundColor(.palText)
                         .monospacedDigit()
                 }
+                .disabled(!care || careBusy)
             }
-            Text("电量降到或低于 \(low)% 自动恢复充电；充到或高于 \(high)% 自动停止充电（两者至少相差 5%）。")
+            .opacity(care ? 1 : 0.45)
+            Text(care
+                 ? "电量降到或低于 \(low)% 自动恢复充电；充到或高于 \(high)% 自动停止充电（两者至少相差 5%）。"
+                 : "总开关已关闭，下面的阈值设置不执行；打开总开关后生效，设备正常充电。")
                 .font(.system(size: 11.5))
                 .foregroundColor(.palMuted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -280,7 +291,7 @@ struct OverviewView: View {
                     .foregroundColor(careNotice.hasPrefix("设置失败") ? .palBad : .palMuted)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if drafting {
+            if drafting && care {
                 Button {
                     Task { await careSet(on: nil, low: low, high: high) }
                 } label: {
