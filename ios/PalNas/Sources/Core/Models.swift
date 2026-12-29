@@ -62,7 +62,16 @@ struct ServerStatus: Decodable {
     struct Mem: Decodable { var total: Int64?; var avail: Int64?; var used: Int64? }
     struct Disk: Decodable { var total: Int64?; var used: Int64?; var free: Int64?; var pct: Double? }
     struct Disks: Decodable { var root: Disk?; var home: Disk? }
-    struct Battery: Decodable { var cap: String?; var status: String?; var power_w: Double? }
+    struct Battery: Decodable {
+        var cap: String?
+        var status: String?
+        var power_w: Double?
+        var care: Bool?
+        var care_phase: String?
+        var care_low: Int?
+        var care_high: Int?
+        var usb_present: Bool?
+    }
     struct Wifi: Decodable { var ssid: String?; var ip: String?; var signal: String?; var rate: String? }
     struct Ports: Decodable {
         var http: Int?
@@ -103,6 +112,17 @@ struct DefaultCred: Decodable {
 }
 
 struct SimpleOK: Decodable { var ok: Bool?; var error: String? }
+
+// MARK: - 电池保养
+
+struct BatteryCareResp: Decodable {
+    var ok: Bool?
+    var care: Bool?
+    var phase: String?
+    var low: Int?
+    var high: Int?
+    var msg: String?
+}
 
 // MARK: - 应用中心（与安卓 AppsView / AppDetail 对应）
 

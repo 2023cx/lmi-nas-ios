@@ -127,6 +127,15 @@ struct PalAPI {
         try await get(ServerStatus.self, .web, "/api/status")
     }
 
+    /// 电池保养：开关 / 最低最高阈值（省略的参数保持服务端现值）
+    func batteryCare(on: Bool? = nil, low: Int? = nil, high: Int? = nil) async throws -> BatteryCareResp {
+        var body: [String: Any] = [:]
+        if let on = on { body["on"] = on }
+        if let low = low { body["low"] = low }
+        if let high = high { body["high"] = high }
+        return try await post(BatteryCareResp.self, .web, "/api/battery/care", body)
+    }
+
     /// 免鉴权，用来验证账号密码 + 判断是否还是默认密码
     func defaultCred() async throws -> DefaultCred {
         try await get(DefaultCred.self, .web, "/api/default_cred", auth: false)

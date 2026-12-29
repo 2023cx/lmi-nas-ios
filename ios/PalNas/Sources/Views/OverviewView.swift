@@ -29,6 +29,12 @@ struct OverviewView: View {
     @State private var error: String?
     @State private var sheet: OverviewSheet?
     @State private var confirmRemove: HomeShortcutItem?
+    // 电池保养：开关与阈值（草稿态，保存/切换后以服务端为准）
+    @State private var careOverride: Bool?
+    @State private var careLowDraft: Int?
+    @State private var careHighDraft: Int?
+    @State private var careBusy = false
+    @State private var careNotice: String?
 
     var body: some View {
         NavigationStack {
@@ -47,6 +53,7 @@ struct OverviewView: View {
                     if let s = status {
                         OverviewHost(status: s, fallback: app.server?.host ?? "NAS", stale: error != nil)
                         resourceCard(s)
+                        batteryCareCard(s)
                         aiCard
                         appsCard
                         entryCard
@@ -197,6 +204,115 @@ struct OverviewView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(title))
         .accessibilityValue(Text("已用 \(Fmt.bytes(used))，共 \(Fmt.bytes(total))"))
+    }
+
+    /// 电池保养卡：开关 + 最低/最高阈值（电量 ≤ low 恢复充电，≥ high 停止充电）
+    private func batteryCareCard(_ s: ServerStatus) -> some View {
+        let b = s.battery
+        let care = careOverride ?? (b?.care ?? false)
+        let phase = b?.care_phase ?? "off"
+        let low = careLowDraft ?? (b?.care_low ?? 10)
+        let high = careHighDraft ?? (b?.care_high ?? 100)
+        let drafting = careLowDraft != nil || careHighDraft != nil
+        var phaseText = "未开启"
+        if care {
+            switch phase {
+            case "drain": phaseText = "放电中（已停充）"
+            case "charge": phaseText = "充电中"
+            default: phaseText = "等待尾插"
+            }
+        }
+        let usbMissing = care && !(b?.usb_present ?? true)
+        let lowMax = max(1, min(95, high - 5))
+        let highMin = min(100, low + 5)
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Image(systemName: "battery.75").foregroundColor(.palBlue).frame(width: 18)
+                Text("电池保养").fontWeight(.semibold).foregroundColor(.palText)
+                Spacer(minLength: 2)
+                Toggle("", isOn: Binding(
+                    get: { care },
+                    set: { v in
+                        careOverride = v
+                        careNotice = nil
+                        Task { await careSet(on: v) }
+                    }))
+                .labelsHidden()
+                .disabled(careBusy)
+            }
+            .font(.system(size: 14))
+
+            Text("状态：\(phaseText)" + (usbMissing ? " · 尾插未连接" : ""))
+                .font(.system(size: 12))
+                .foregroundColor(.palMuted)
+
+            HStack(spacing: 10) {
+                Text("最低电量").font(.system(size: 13)).foregroundColor(.palText)
+                Text("≤ 此值恢复充电").font(.system(size: 11.5)).foregroundColor(.palMuted)
+                Spacer(minLength: 2)
+                Stepper(value: Binding(get: { low }, set: { careLowDraft = $0 }),
+                        in: 1...lowMax, step: 5) {
+                    Text("\(low)%")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(.palText)
+                        .monospacedDigit()
+                }
+            }
+            HStack(spacing: 10) {
+                Text("最高电量").font(.system(size: 13)).foregroundColor(.palText)
+                Text("≥ 此值停止充电").font(.system(size: 11.5)).foregroundColor(.palMuted)
+                Spacer(minLength: 2)
+                Stepper(value: Binding(get: { high }, set: { careHighDraft = $0 }),
+                        in: highMin...100, step: 5) {
+                    Text("\(high)%")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(.palText)
+                        .monospacedDigit()
+                }
+            }
+            Text("电量降到或低于 \(low)% 自动恢复充电；充到或高于 \(high)% 自动停止充电（两者至少相差 5%）。")
+                .font(.system(size: 11.5))
+                .foregroundColor(.palMuted)
+                .fixedSize(horizontal: false, vertical: true)
+            if let careNotice {
+                Text(careNotice)
+                    .font(.system(size: 11.5))
+                    .foregroundColor(careNotice.hasPrefix("设置失败") ? .palBad : .palMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if drafting {
+                Button {
+                    Task { await careSet(on: nil, low: low, high: high) }
+                } label: {
+                    Text("保存阈值")
+                        .font(.system(size: 13, weight: .semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 9)
+                        .background(Capsule().fill(Color.palBlue.opacity(0.12)))
+                        .foregroundColor(.palBlue)
+                }
+                .buttonStyle(.plain)
+                .disabled(careBusy)
+            }
+        }
+        .overviewPanel()
+    }
+
+    @MainActor private func careSet(on: Bool?, low: Int? = nil, high: Int? = nil) async {
+        guard let api = app.api else { return }
+        careBusy = true
+        defer { careBusy = false }
+        do {
+            let r = try await api.batteryCare(on: on, low: low, high: high)
+            careOverride = nil
+            careLowDraft = nil
+            careHighDraft = nil
+            careNotice = r.msg
+            await load()
+        } catch {
+            careOverride = nil
+            careNotice = "设置失败：\(error.localizedDescription)"
+        }
     }
 
     private func stat(_ title: String, _ value: String, _ icon: String, _ tint: Color) -> some View {
