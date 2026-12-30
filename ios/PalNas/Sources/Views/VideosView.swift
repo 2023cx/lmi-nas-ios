@@ -1069,10 +1069,8 @@ struct PlayerView: View {
                     title: currentTitle,
                     onClose: { close() },
                     onFallback: { _ in
-                        // 本地缓存文件若损坏，删掉它，下次重新下载；当前先走服务端兜底
-                        if playbackURL?.isFileURL == true {
-                            VideoCacheManager.shared.invalidate(currentId)
-                        }
+                        // 内置内核连本机代理流都打不开时，删掉这条缓存，下次重新来；当前先走服务端兜底
+                        VideoCacheManager.shared.invalidate(currentId)
                         useSystem = true
                         session.start(id: currentId, api: app.api)
                     },
@@ -1116,7 +1114,7 @@ struct PlayerView: View {
             playbackURL = nil
             return
         }
-        playbackURL = VideoCacheManager.shared.playbackURL(for: currentId, remote: remote)
+        playbackURL = await VideoCacheManager.shared.playbackURL(for: currentId, remote: remote)
     }
 
     /// 打开时取上次的播放位置 + 剧集列表；之后每 10 秒上报一次进度（写进播放记录）

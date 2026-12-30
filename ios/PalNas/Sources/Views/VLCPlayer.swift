@@ -489,13 +489,15 @@ struct VLCPlayerScreen: View {
     /// 顶栏缓存角标：本地文件=已缓存；NAS 流边播边下=缓存中 xx%；失败不强提示
     private var cacheBadge: (text: String, icon: String, color: Color)? {
         guard let id = currentEpisodeId else { return nil }
-        if url.isFileURL || videoCache.states[id] == .cached {
+        if videoCache.states[id] == .cached {
             return ("已缓存", "checkmark.circle.fill", Color.palOk)
         }
         switch videoCache.states[id] ?? .none {
-        case .downloading(let p):
+        case .caching(let p):
             let text = p > 0.01 ? "缓存 \(Int(p * 100))%" : "缓存中"
             return (text, "arrow.down.circle", .white)
+        case .partial(let p):
+            return ("已缓存 \(Int(p * 100))%", "arrow.down.circle.fill", Color.palOk)
         case .failed:
             return ("缓存失败", "exclamationmark.circle", Color.palWarn)
         default:

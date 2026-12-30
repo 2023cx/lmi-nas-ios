@@ -287,7 +287,7 @@ struct VideoSettingsSheet: View {
 
     private var hasActiveCacheDownload: Bool {
         videoCache.states.values.contains { st in
-            if case .downloading = st { return true }
+            if case .caching = st { return true }
             return false
         }
     }
@@ -305,7 +305,7 @@ struct VideoSettingsSheet: View {
                 }
             }
 
-            Text("播放影片时会自动在后台缓存当前这一集，屏幕上方会显示「缓存中 xx%」。缓存完成后，下次再打开这一集就直接从本机播放，不用再等网络加载。最多占用 8 GB，超出后自动清理最早缓存的内容。")
+            Text("播放时会用同一个数据流边播边存，不会额外下载、不占双倍带宽。屏幕上方会显示「缓存中 xx%」；已缓存的部分下次打开可以立即起播，全部缓存完成后完全从本机播放。最多占用 8 GB，超出后自动清理最早缓存的内容。")
                 .font(.system(size: 12))
                 .foregroundColor(Color.palMuted)
                 .fixedSize(horizontal: false, vertical: true)
