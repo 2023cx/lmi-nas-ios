@@ -1,8 +1,26 @@
 import SwiftUI
+import UIKit
 import BackgroundTasks
+
+/// 后台视频缓存下载完成时，系统把完成回调交给 AppDelegate，由它转给 VideoCacheManager
+final class PalNasAppDelegate: NSObject, UIApplicationDelegate {
+    var videoCacheBackgroundCompletion: (() -> Void)?
+
+    func application(_ application: UIApplication,
+                     handleEventsForBackgroundURLSession identifier: String,
+                     completionHandler: @escaping () -> Void) {
+        if identifier == VideoCacheManager.sessionIdentifier {
+            videoCacheBackgroundCompletion = completionHandler
+            _ = VideoCacheManager.shared
+        } else {
+            completionHandler()
+        }
+    }
+}
 
 @main
 struct PalNasApp: App {
+    @UIApplicationDelegateAdaptor(PalNasAppDelegate.self) private var appDelegate
     @StateObject private var app = AppState()
     @StateObject private var aiChat = AIChatEngine()
 

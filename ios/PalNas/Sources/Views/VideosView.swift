@@ -1049,6 +1049,8 @@ struct PlayerView: View {
     @State private var currentTitle: String
     @State private var episodes: [VideoCard] = []
     @State private var seriesTitle = ""
+    /// 当前播放地址：有完整缓存时是本地文件 URL，否则是 NAS 流地址（同时后台开始缓存）
+    @State private var playbackURL: URL?
 
     init(id: Int, title: String) {
         self.id = id
@@ -1061,12 +1063,16 @@ struct PlayerView: View {
         ZStack {
             if useSystem {
                 systemPlayer
-            } else if let url = app.api?.mediaURL(currentId) {
+            } else if let url = playbackURL {
                 VLCPlayerScreen(
                     url: url,
                     title: currentTitle,
                     onClose: { close() },
                     onFallback: { _ in
+                        // 本地缓存文件若损坏，删掉它，下次重新下载；当前先走服务端兜底
+                        if playbackURL?.isFileURL == true {
+                            VideoCacheManager.shared.invalidate(currentId)
+                        }
                         useSystem = true
                         session.start(id: currentId, api: app.api)
                     },
@@ -1094,12 +1100,23 @@ struct PlayerView: View {
         }
         .statusBarHidden(true)
         .task { await playLoop() }
+        .task(id: currentId) { await preparePlaybackURL() }
         .onChange(of: session.stage) { st in
             // 兜底的系统播放器：就绪后跳到上次的位置
             guard st == .playing, resumeAt > 1 else { return }
             session.player?.seek(to: CMTime(seconds: resumeAt, preferredTimescale: 600))
             resumeAt = 0
         }
+    }
+
+    /// 切到有完整缓存的视频就直接打开本地文件；没缓存就走 NAS，同时后台边播边缓存
+    @MainActor
+    private func preparePlaybackURL() async {
+        guard let api = app.api, let remote = api.mediaURL(currentId) else {
+            playbackURL = nil
+            return
+        }
+        playbackURL = VideoCacheManager.shared.playbackURL(for: currentId, remote: remote)
     }
 
     /// 打开时取上次的播放位置 + 剧集列表；之后每 10 秒上报一次进度（写进播放记录）
@@ -1159,9 +1176,10 @@ struct PlayerView: View {
         guard !useSystem, ep.id != currentId else { return }
         await report(id: currentId)
         let pos = await resumeTime(for: ep.id)
+        playbackURL = nil        // 先卸掉旧画面，等新一集的缓存/直链地址算好再开
+        currentId = ep.id
         vlc.startAt = pos
         resumeAt = pos
-        currentId = ep.id
         let t = (ep.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         currentTitle = t.isEmpty ? seriesTitle : t
     }

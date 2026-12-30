@@ -94,8 +94,10 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPicture
             return
         }
         // 局域网直连：缓存压小一点，起播快；开重连应对 Wi-Fi 抖动
-        media.addOption(":network-caching=1200")
-        media.addOption(":http-reconnect=true")
+        if !url.isFileURL {
+            media.addOption(":network-caching=1200")
+            media.addOption(":http-reconnect=true")
+        }
         player.media = media
         player.delegate = self
         player.rate = rate
@@ -385,6 +387,7 @@ struct VLCPlayerScreen: View {
     let onFallback: (String) -> Void
 
     @ObservedObject var controller: VLCPlayerController
+    @ObservedObject private var videoCache = VideoCacheManager.shared
 
     // 剧集信息由 PlayerView 传入；文件播放器等不传时默认空
     var episodes: [VideoCard] = []
@@ -481,6 +484,23 @@ struct VLCPlayerScreen: View {
         if let h = ep.h, h > 0 { bits.append("\(h)P") }
         if episodes.count > 1 { bits.append("共 \(episodes.count) 集") }
         return bits.joined(separator: " · ")
+    }
+
+    /// 顶栏缓存角标：本地文件=已缓存；NAS 流边播边下=缓存中 xx%；失败不强提示
+    private var cacheBadge: (text: String, icon: String, color: Color)? {
+        guard let id = currentEpisodeId else { return nil }
+        if url.isFileURL || videoCache.states[id] == .cached {
+            return ("已缓存", "checkmark.circle.fill", Color.palOk)
+        }
+        switch videoCache.states[id] ?? .none {
+        case .downloading(let p):
+            let text = p > 0.01 ? "缓存 \(Int(p * 100))%" : "缓存中"
+            return (text, "arrow.down.circle", .white)
+        case .failed:
+            return ("缓存失败", "exclamationmark.circle", Color.palWarn)
+        default:
+            return nil
+        }
     }
 
     var body: some View {
@@ -868,6 +888,19 @@ struct VLCPlayerScreen: View {
                     }
                 }
                 Spacer(minLength: 0)
+                if let badge = cacheBadge {
+                    HStack(spacing: 4) {
+                        Image(systemName: badge.icon)
+                            .font(.system(size: 10.5, weight: .semibold))
+                        Text(badge.text)
+                            .font(.system(size: 10.5, weight: .medium))
+                            .lineLimit(1)
+                    }
+                    .foregroundColor(badge.color)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(Color.black.opacity(0.45)))
+                }
             }
             .padding(.horizontal, 14)
             .padding(.top, 10)

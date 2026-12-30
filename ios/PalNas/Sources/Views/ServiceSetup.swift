@@ -199,6 +199,7 @@ struct VideoSettingsSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @StateObject private var watcher = ScanWatcher()
+    @ObservedObject private var videoCache = VideoCacheManager.shared
 
     @State private var source = "local"
     @State private var panDir = ""
@@ -245,6 +246,7 @@ struct VideoSettingsSheet: View {
                     scanCard
                     scrapeCard
                     scrapeConfigCard
+                    videoCacheCard
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 12)
@@ -282,6 +284,53 @@ struct VideoSettingsSheet: View {
     }
 
     // MARK: 影片源（本地影库 / 百度网盘）
+
+    private var hasActiveCacheDownload: Bool {
+        videoCache.states.values.contains { st in
+            if case .downloading = st { return true }
+            return false
+        }
+    }
+
+    private var videoCacheCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                SetupTitle(text: "播放缓存")
+                Spacer(minLength: 8)
+                if videoCache.totalBytes > 0 {
+                    Text(ByteCountFormatter.string(fromByteCount: videoCache.totalBytes,
+                                                   countStyle: .file))
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundColor(Color.palMuted)
+                }
+            }
+
+            Text("播放影片时会自动在后台缓存当前这一集，屏幕上方会显示「缓存中 xx%」。缓存完成后，下次再打开这一集就直接从本机播放，不用再等网络加载。最多占用 8 GB，超出后自动清理最早缓存的内容。")
+                .font(.system(size: 12))
+                .foregroundColor(Color.palMuted)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Button {
+                videoCache.clearAll()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "trash")
+                        .font(.system(size: 12.5, weight: .semibold))
+                    Text("清空播放缓存")
+                        .font(.system(size: 13.5, weight: .semibold))
+                }
+                .foregroundColor(Color.palBlue)
+                .frame(maxWidth: .infinity)
+                .frame(height: 40)
+                .background(RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(Color.palBlue.opacity(0.1)))
+            }
+            .buttonStyle(CardButtonStyle())
+            .disabled(videoCache.totalBytes == 0 && !hasActiveCacheDownload)
+            .opacity((videoCache.totalBytes == 0 && !hasActiveCacheDownload) ? 0.45 : 1)
+        }
+        .cardBackground(padding: 16)
+    }
 
     private var sourceCard: some View {
         VStack(alignment: .leading, spacing: 12) {
