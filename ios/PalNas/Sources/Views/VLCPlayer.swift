@@ -216,7 +216,7 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPicture
         Int64(max(0, total) * 1000)
     }
 
-    func seekBy(_ offset: Int64, completion: @escaping () -> Void) {
+    func seek(by offset: Int64, completion: @escaping () -> Void) {
         if total > 0 {
             let target = min(total, max(0, current + Double(offset) / 1000.0))
             seek(to: target / total)
@@ -301,8 +301,7 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPicture
 }
 
 extension VLCPlayerController: VLCMediaPlayerDelegate {
-    func mediaPlayerStateChanged(_ aNotification: Notification) {
-        let state = player.state
+    func mediaPlayerStateChanged(_ state: VLCMediaPlayerState) {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             switch state {
@@ -335,7 +334,7 @@ extension VLCPlayerController: VLCMediaPlayerDelegate {
 
 /// VLC 需要一块已经挂在 window 上的 UIView 当画布。
 /// 在 makeUIView 时视图还没进层级，直接给它 drawable 有可能黑屏，所以等 didMoveToWindow 再绑。
-final class VLCVideoView: UIView, VLCDrawable, VLCPictureInPictureDrawable {
+final class VLCVideoView: UIView, VLCPictureInPictureDrawable {
     var onAttach: ((UIView) -> Void)?
     weak var controller: VLCPlayerController?
     private var attached = false
@@ -351,8 +350,9 @@ final class VLCVideoView: UIView, VLCDrawable, VLCPictureInPictureDrawable {
         return controller!
     }
 
-    func pictureInPictureReady() -> ((VLCPictureInPictureWindowControlling) -> Void) {
+    func pictureInPictureReady() -> (((any VLCPictureInPictureWindowControlling)?) -> Void)? {
         return { [weak self] pip in
+            guard let pip else { return }
             self?.controller?.attachPiP(pip)
         }
     }
