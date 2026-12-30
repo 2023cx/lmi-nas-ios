@@ -533,7 +533,7 @@ private final class ProxyConnection: NSObject, URLSessionDataDelegate {
         }
         guard !chunk.isEmpty else { return }
 
-        if let res = store.recordWrite(id: mediaId, offset: offset, count: Int64(chunk.count)) {
+        if let res = store.recordWrite(id: mediaId, offset: offset, data: chunk) {
             publish(cached: res.cached, total: res.total, active: true, force: false)
         }
         enqueueBody(chunk)
@@ -610,7 +610,11 @@ private final class ProxyConnection: NSObject, URLSessionDataDelegate {
         upstreamTask = nil
         upstreamSession?.invalidateAndCancel()
         upstreamSession = nil
-        connection.cancel()
+        // 先发 FIN（空 finalMessage），让最后一个数据块完整送达再关连接；1 秒兜底强制关闭
+        let conn = connection
+        conn.send(content: nil, contentContext: .finalMessage, isComplete: true,
+                  completion: .contentProcessed { _ in conn.cancel() })
+        queue.asyncAfter(deadline: .now() + 1) { conn.cancel() }
         onFinished?()
     }
 }

@@ -131,13 +131,25 @@ final class VideoCacheStore {
         return true
     }
 
-    /// 记录 [offset, offset+count) 这段已经写入文件，返回更新后的缓存字节数和总大小
+    /// 把 data 写到 offset 并登记为已缓存，返回更新后的缓存字节数和总大小
     @discardableResult
-    func recordWrite(id: Int, offset: Int64, count: Int64) -> (cached: Int64, total: Int64)? {
+    func recordWrite(id: Int, offset: Int64, data: Data) -> (cached: Int64, total: Int64)? {
+        let count = Int64(data.count)
         guard count > 0 else { return nil }
         lock.lock()
         defer { lock.unlock() }
         guard var m = metas[id], offset >= 0, offset + count <= m.total else { return nil }
+
+        let url = dataURL(id)
+        guard let h = try? FileHandle(forWritingTo: url) else { return nil }
+        do {
+            try h.seek(toOffset: UInt64(offset))
+            try h.write(contentsOf: data)
+            try h.close()
+        } catch {
+            try? h.close()
+            return nil
+        }
 
         let before = cachedBytes(m.ranges)
         m.ranges = merged(m.ranges + [[offset, offset + count]])
