@@ -764,6 +764,7 @@ struct SeriesView: View {
 
     private func episodeRow(_ e: VideoCard) -> some View {
         let h = history[e.id]
+        let epOverview = (e.ep_overview ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         return Button {
             playing = PlayItem(id: e.id, title: e.title ?? "")
         } label: {
@@ -772,7 +773,7 @@ struct SeriesView: View {
                     .frame(width: 116, height: 66)
 
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(episodeLabel(e))
+                    Text(episodeRowTitle(e))
                         .font(.system(size: 14, weight: .medium))
                         .foregroundColor(Color.palText)
                         .lineLimit(1)
@@ -780,6 +781,13 @@ struct SeriesView: View {
                         .font(.system(size: 11.5))
                         .foregroundColor(Color.palMuted)
                         .lineLimit(1)
+                    if !epOverview.isEmpty {
+                        Text(epOverview)
+                            .font(.system(size: 11.5))
+                            .foregroundColor(Color.palMuted)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 Spacer(minLength: 4)
 
@@ -856,6 +864,23 @@ struct SeriesView: View {
             return "第 \(s) 季 第 \(e.episode ?? 0) 集"
         }
         return "第 \(e.episode ?? 0) 集"
+    }
+
+    /// 选集行主标题：标准集数 + 可选的 TMDB 单集名（单集名只是「第 N 集 / Episode N」这类占位就不重复显示）
+    private func episodeRowTitle(_ e: VideoCard) -> String {
+        let base = episodeLabel(e)
+        let name = (e.ep_title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return base }
+        let n = e.episode ?? 0
+        let compact = name.replacingOccurrences(of: " ", with: "").lowercased()
+        let generic: Set<String> = [
+            "第\(n)集", "第\(n)话", "episode\(n)", "ep\(n)", "e\(n)", "\(n)"
+        ]
+        if name == base || compact == base.replacingOccurrences(of: " ", with: "").lowercased()
+            || generic.contains(compact) {
+            return base
+        }
+        return "\(base) · \(name)"
     }
 
     // MARK: - 数据
