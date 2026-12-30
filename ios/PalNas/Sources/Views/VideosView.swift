@@ -107,6 +107,7 @@ struct BackdropImage: View {
     let backdrop: URL?
     let poster: URL?
     var tint: Color = .palBlue
+    var blursFallback: Bool = true
 
     @State private var image: UIImage?
     @State private var blurred = false
@@ -141,7 +142,7 @@ struct BackdropImage: View {
             if !Task.isCancelled, let poster, let img = await ImageCache.shared.load(poster) {
                 guard !Task.isCancelled else { return }
                 image = img
-                blurred = true
+                blurred = blursFallback
             }
         }
     }
@@ -808,11 +809,15 @@ struct SeriesView: View {
         .buttonStyle(.plain)
     }
 
-    /// 集的缩略图：有单集背景图就用，没有就用海报；底部一条进度线表示看过多少
+    /// 集的缩略图：优先 TMDB 单集剧照，没有就回退原来的背景图/海报；底部一条进度线表示看过多少
     private func episodeThumb(_ e: VideoCard, h: PlayHistory?) -> some View {
         let pct = CGFloat(min(100, max(0, h?.percent ?? 0))) / 100
+        let fallbackArt = app.api?.artURL(e.backdrop)
+            ?? app.api?.artURL(e.poster ?? detail?.poster ?? fallback.poster)
         return ZStack(alignment: .bottomLeading) {
-            if let b = app.api?.artURL(e.backdrop) {
+            if let still = app.api?.artURL(e.ep_still) {
+                BackdropImage(backdrop: still, poster: fallbackArt, tint: tint, blursFallback: false)
+            } else if let b = app.api?.artURL(e.backdrop) {
                 BackdropImage(backdrop: b, poster: nil, tint: tint)
             } else {
                 PosterImage(url: app.api?.artURL(e.poster ?? detail?.poster ?? fallback.poster),

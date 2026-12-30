@@ -364,6 +364,7 @@ struct VideoCard: Decodable, Identifiable {
     var overview: String?
     var ep_title: String?      // TMDB 单集标题
     var ep_overview: String?   // TMDB 单集简介
+    var ep_still: String?      // TMDB 单集剧照（没有时回退海报/背景图）
     var genres: String?
     var director: String?
     var actors: String?
