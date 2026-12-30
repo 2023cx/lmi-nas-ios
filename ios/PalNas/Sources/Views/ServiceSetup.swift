@@ -218,6 +218,10 @@ struct VideoSettingsSheet: View {
 
     @State private var scrape: ScrapeState?
     @State private var scrapeTask: Task<Void, Never>?
+    @State private var scrapeNote = ""
+    @State private var scrapeNoteColor: Color = .palMuted
+    @State private var configNote = ""
+    @State private var configNoteColor: Color = .palMuted
 
     @State private var provider = "auto"
     @State private var cookie = ""
@@ -231,14 +235,20 @@ struct VideoSettingsSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                LazyVStack(alignment: .leading, spacing: 16) {
                     sourceCard
-                    rootsCard
+                    if source == "pan" {
+                        panDirectoryCard
+                    } else {
+                        localRootsCard
+                    }
+                    scanCard
                     scrapeCard
                     scrapeConfigCard
                 }
-                .padding(14)
-                .padding(.bottom, 20)
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
+                .padding(.bottom, 36)
             }
             .background(Color.palBg.ignoresSafeArea())
             .navigationTitle("影音库设置")
@@ -274,46 +284,70 @@ struct VideoSettingsSheet: View {
     // MARK: 影片源（本地影库 / 百度网盘）
 
     private var sourceCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             SetupTitle(text: "影片源")
-            NoteLine(text: "本地影库扫描 NAS 媒体目录；百度网盘直接读取网盘里的视频，不占用 NAS 空间。切换后点下方「扫描新增」入库。")
 
-            sourceRow(title: "本地影库",
-                      sub: "默认 · NAS 媒体目录中的本地影片",
-                      on: source == "local") {
-                Task { await switchLocal() }
+            VStack(spacing: 10) {
+                sourceRow(icon: "film.stack",
+                          title: "本地影库",
+                          sub: "扫描 NAS 上的本地媒体目录",
+                          on: source == "local") {
+                    Task { await switchLocal() }
+                }
+                sourceRow(icon: "icloud.and.arrow.down",
+                          title: "百度网盘",
+                          sub: panSubtitle,
+                          on: source == "pan") {
+                    Task { await openBaidu() }
+                }
             }
-            Divider().overlay(Color.palLine)
-            sourceRow(title: "百度网盘",
-                      sub: panSubtitle,
-                      on: source == "pan") {
-                Task { await openBaidu() }
-            }
+
+            Text("切换影片源后，在下方「扫描影库」里更新影片。")
+                .font(.system(size: 11.5))
+                .foregroundColor(Color.palMuted)
+
             if !sourceNote.isEmpty {
                 NoteLine(text: sourceNote, color: sourceNoteColor)
             }
         }
-        .cardBackground(padding: 14)
+        .cardBackground(padding: 16)
+    }
+
+    private var panDirTrimmed: String {
+        panDir.trimmingCharacters(in: .whitespaces)
+    }
+
+    private var panLoggedIn: Bool {
+        pan?.logged_in == true && pan?.token_valid == true
     }
 
     private var panSubtitle: String {
-        let dir = panDir.trimmingCharacters(in: .whitespaces)
-        let prefix = dir.isEmpty ? "" : "刮削目录：\(dir) · "
-        guard let p = pan else {
-            return dir.isEmpty ? "点按检查登录状态" : "刮削目录：\(dir)"
+        let dir = panDirTrimmed
+        if panLoggedIn {
+            return dir.isEmpty ? "已登录 · 尚未选择刮削目录" : "已登录 · \(dir)"
         }
-        if p.logged_in == true && p.token_valid == true {
-            return dir.isEmpty ? "已登录 · 点按选择刮削目录" : "刮削目录：\(dir)"
+        if pan == nil {
+            return dir.isEmpty ? "点按登录并选择刮削目录" : "刮削目录：\(dir)"
         }
-        return prefix + "未登录 · 点按扫码登录"
+        return dir.isEmpty ? "未登录 · 点按扫码登录" : "未登录 · \(dir)"
     }
 
-    private func sourceRow(title: String, sub: String, on: Bool, action: @escaping () -> Void) -> some View {
+    private func sourceRow(icon: String, title: String, sub: String, on: Bool,
+                           action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(on ? Color.palBlue.opacity(0.14) : Color.palField)
+                    Image(systemName: icon)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundColor(on ? Color.palBlue : Color.palMuted)
+                }
+                .frame(width: 36, height: 36)
+
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title)
-                        .font(.system(size: 14.5, weight: .medium))
+                        .font(.system(size: 14.5, weight: .semibold))
                         .foregroundColor(Color.palText)
                     Text(sub)
                         .font(.system(size: 11.5))
@@ -321,15 +355,24 @@ struct VideoSettingsSheet: View {
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
                 }
+
                 Spacer(minLength: 8)
-                Text(on ? "当前使用" : "选择")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundColor(on ? .white : Color.palMuted)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(Capsule().fill(on ? Color.palBlue : Color.palField))
+
+                Image(systemName: on ? "checkmark.circle.fill" : "chevron.right")
+                    .font(.system(size: on ? 18 : 12, weight: .semibold))
+                    .foregroundColor(on ? Color.palBlue : Color.palMuted.opacity(0.55))
             }
-            .padding(.vertical, 5)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(on ? Color.palBlue.opacity(0.06) : Color.clear)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(on ? Color.palBlue.opacity(0.32) : Color.palLine.opacity(0.6),
+                            lineWidth: 1)
+            )
             .contentShape(Rectangle())
         }
         .buttonStyle(CardButtonStyle())
@@ -403,22 +446,28 @@ struct VideoSettingsSheet: View {
         }
     }
 
-    // MARK: 媒体目录 + 扫描
+    // MARK: 当前源目录（本地媒体目录 / 网盘刮削目录）
 
-    private var rootsCard: some View {
+    private var localRootsCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            SetupTitle(text: "媒体目录")
-            if source == "pan" {
-                NoteLine(text: panDir.isEmpty
-                         ? "当前影片源是百度网盘，还没有选择刮削目录，请在上方点「百度网盘」选择目录。"
-                         : "当前影片源是百度网盘，扫描时读取 \(panDir)；下面的本地媒体目录暂不参与扫描。",
-                         color: Color.palBlue)
-            } else {
-                NoteLine(text: "扫描这些目录下的视频文件，可以有多层子目录。")
-            }
+            SetupTitle(text: "本地媒体目录")
+            NoteLine(text: "扫描这些目录下的视频文件，支持多层子目录。")
 
             if roots.isEmpty {
-                NoteLine(text: "还没有媒体目录，先在下面添加一个", color: .palWarn)
+                HStack(spacing: 8) {
+                    Image(systemName: "folder.badge.plus")
+                        .font(.system(size: 13))
+                        .foregroundColor(Color.palWarn)
+                    Text("还没有添加媒体目录")
+                        .font(.system(size: 12.5))
+                        .foregroundColor(Color.palWarn)
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color.palWarn.opacity(0.08))
+                )
             } else {
                 VStack(spacing: 0) {
                     ForEach(roots, id: \.self) { p in
@@ -440,130 +489,311 @@ struct VideoSettingsSheet: View {
                             }
                             .disabled(busy)
                         }
-                        .padding(.vertical, 8)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
                         .rowHitTarget()
                         if p != roots.last {
-                            Divider().overlay(Color.palLine)
+                            Divider().overlay(Color.palLine).padding(.leading, 34)
                         }
                     }
                 }
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color.palField.opacity(0.65))
+                )
             }
 
-            HStack(spacing: 8) {
-                TextField("/home/data/video", text: $newRoot)
-                    .keyboardType(.URL)
-                    .textInputAutocapitalization(.never)
-                    .disableAutocorrection(true)
-                    .font(.system(size: 13.5, design: .monospaced))
-                    .foregroundColor(Color.palText)
-                    .padding(.horizontal, 12)
-                    .frame(height: 42)
-                    .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.palField))
-                    .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .stroke(Color.palLine, lineWidth: 0.5))
-                    .submitLabel(.done)
-                    .onSubmit { Task { await addRoot() } }
-                Button {
-                    Task { await addRoot() }
-                } label: {
-                    Text("添加")
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 18)
+            VStack(alignment: .leading, spacing: 7) {
+                Text("添加目录")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(Color.palMuted)
+                HStack(spacing: 8) {
+                    TextField("/home/data/video", text: $newRoot)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .disableAutocorrection(true)
+                        .font(.system(size: 13, design: .monospaced))
+                        .foregroundColor(Color.palText)
+                        .padding(.horizontal, 12)
                         .frame(height: 42)
-                        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.palBlue))
+                        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.palField))
+                        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .stroke(Color.palLine, lineWidth: 0.5))
+                        .submitLabel(.done)
+                        .onSubmit { Task { await addRoot() } }
+                    Button {
+                        Task { await addRoot() }
+                    } label: {
+                        Text("添加")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 18)
+                            .frame(height: 42)
+                            .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.palBlue))
+                    }
+                    .buttonStyle(CardButtonStyle())
+                    .disabled(busy || newRoot.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
-                .buttonStyle(CardButtonStyle())
-                .disabled(busy || newRoot.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        }
+        .cardBackground(padding: 16)
+    }
+
+    private var panStatusText: String {
+        panLoggedIn ? "已登录" : (pan == nil ? "未检查" : "未登录")
+    }
+
+    private var panStatusColor: Color {
+        panLoggedIn ? .palOk : (pan == nil ? .palMuted : .palWarn)
+    }
+
+    private func statusBadge(_ text: String, color: Color) -> some View {
+        Text(text)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundColor(color)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(Capsule().fill(color.opacity(0.12)))
+    }
+
+    private var panDirectoryCard: some View {
+        let dir = panDirTrimmed
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                SetupTitle(text: "百度网盘目录")
+                Spacer(minLength: 8)
+                statusBadge(panStatusText, color: panStatusColor)
             }
 
-            scanBlock
+            if dir.isEmpty {
+                NoteLine(text: "还没有选择刮削目录，扫描前需要先选择一个网盘目录。", color: .palWarn)
+            } else {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "folder.fill")
+                        .font(.system(size: 13))
+                        .foregroundColor(Color.palBlue)
+                        .padding(.top, 2)
+                    Text(dir)
+                        .font(.system(size: 13, design: .monospaced))
+                        .foregroundColor(Color.palText)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color.palField)
+                )
+            }
+
+            PillButton(title: dir.isEmpty ? "登录并选择刮削目录"
+                              : (panLoggedIn ? "更换刮削目录" : "登录并更换目录"),
+                       busy: sourceBusy) {
+                Task { await openBaidu() }
+            }
         }
-        .cardBackground(padding: 14)
+        .cardBackground(padding: 16)
+    }
+
+    // MARK: 扫描
+
+    private var scanTargetText: String {
+        if source == "pan" {
+            return panDirTrimmed.isEmpty ? "百度网盘 · 尚未选择刮削目录" : "百度网盘 · \(panDirTrimmed)"
+        }
+        return roots.isEmpty ? "本地影库 · 尚未添加媒体目录" : "本地影库 · \(roots.count) 个目录"
+    }
+
+    private var scanCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SetupTitle(text: "扫描影库")
+
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: source == "pan" ? "icloud.and.arrow.down.fill" : "folder.fill")
+                    .font(.system(size: 12))
+                    .foregroundColor(Color.palBlue)
+                    .padding(.top, 1)
+                Text("当前扫描：\(scanTargetText)")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(Color.palText)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color.palField.opacity(0.65))
+            )
+
+            scanStatusBlock
+
+            HStack(spacing: 10) {
+                PillButton(title: "扫描新增", primary: true, busy: busy) { Task { await startScan(full: false) } }
+                PillButton(title: "全量重扫", busy: busy) { Task { await startScan(full: true) } }
+            }
+        }
+        .cardBackground(padding: 16)
     }
 
     @ViewBuilder
-    private var scanBlock: some View {
+    private var scanStatusBlock: some View {
         if let s = watcher.scan {
             if s.running == true {
-                if s.phase == "list" {
-                    Text("正在读取网盘目录")
-                        .font(.system(size: 12, weight: .medium, design: .rounded))
-                        .foregroundColor(Color.palBlue)
-                    Text("已列出 \(s.listed ?? 0) 个目录 · 发现 \(s.found ?? 0) 个视频"
-                         + (s.current?.isEmpty == false ? " · \(s.current!)" : ""))
-                        .font(.system(size: 11))
-                        .foregroundColor(Color.palMuted)
-                        .lineLimit(2)
-                } else {
-                    Bar(value: Double(s.percent ?? 0) / 100)
-                    HStack(spacing: 8) {
-                        Text("扫描中 \(s.done ?? 0) / \(s.total ?? 0)")
-                            .font(.system(size: 12, weight: .medium, design: .rounded))
-                            .foregroundColor(Color.palBlue)
-                        Spacer(minLength: 6)
-                        if !watcher.ffmpeg {
-                            Text("没装 ffmpeg，缩略图和时长会缺失")
-                                .font(.system(size: 10.5))
-                                .foregroundColor(Color.palWarn)
+                VStack(alignment: .leading, spacing: 8) {
+                    if s.phase == "list" {
+                        HStack(spacing: 8) {
+                            ProgressView().scaleEffect(0.7)
+                            Text(source == "pan" ? "正在读取网盘目录" : "正在枚举本地目录")
+                                .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                                .foregroundColor(Color.palBlue)
                         }
+                        Text("已列出 \(s.listed ?? 0) 个目录 · 发现 \(s.found ?? 0) 个视频"
+                             + (s.current?.isEmpty == false ? " · \(s.current!)" : ""))
+                            .font(.system(size: 11.5))
+                            .foregroundColor(Color.palMuted)
+                            .lineLimit(2)
+                    } else {
+                        Bar(value: Double(s.percent ?? 0) / 100)
+                        HStack(spacing: 8) {
+                            Text("扫描中 \(s.done ?? 0) / \(s.total ?? 0)")
+                                .font(.system(size: 12, weight: .medium, design: .rounded))
+                                .foregroundColor(Color.palBlue)
+                            Spacer(minLength: 6)
+                            if !watcher.ffmpeg {
+                                Text("没装 ffmpeg，缩略图和时长会缺失")
+                                    .font(.system(size: 10.5))
+                                    .foregroundColor(Color.palWarn)
+                            }
+                        }
+                        Text(s.current?.isEmpty == false ? s.current! : "枚举目录…")
+                            .font(.system(size: 11.5))
+                            .foregroundColor(Color.palMuted)
+                            .lineLimit(1)
                     }
-                    Text(s.current?.isEmpty == false ? s.current! : "枚举目录…")
-                        .font(.system(size: 11))
-                        .foregroundColor(Color.palMuted)
-                        .lineLimit(1)
                 }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color.palBlue.opacity(0.06))
+                )
             } else if (s.total ?? 0) > 0 || s.stopped == true {
-                NoteLine(text: (s.stopped == true ? "上次扫描已手动停止：" : "上次扫描：")
-                          + "\(s.total ?? 0) 个文件 · 新增 \(s.added ?? 0) · 更新 \(s.updated ?? 0) · 移除 \(s.removed ?? 0)"
-                          + ((s.errors ?? 0) > 0 ? " · 失败 \(s.errors ?? 0)" : ""))
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Image(systemName: s.stopped == true ? "stop.circle.fill" : "checkmark.circle.fill")
+                            .font(.system(size: 12))
+                            .foregroundColor(s.stopped == true ? Color.palWarn : Color.palOk)
+                        Text(s.stopped == true ? "上次扫描已手动停止" : "上次扫描完成")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundColor(Color.palText)
+                    }
+                    Text("\(s.total ?? 0) 个文件 · 新增 \(s.added ?? 0) · 更新 \(s.updated ?? 0) · 移除 \(s.removed ?? 0)"
+                         + ((s.errors ?? 0) > 0 ? " · 失败 \(s.errors ?? 0)" : ""))
+                        .font(.system(size: 11.5))
+                        .foregroundColor(Color.palMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color.palField)
+                )
             }
         }
         if !note.isEmpty {
             NoteLine(text: note, color: noteColor)
-        }
-        HStack(spacing: 10) {
-            PillButton(title: "扫描新增", primary: true, busy: busy) { Task { await startScan(full: false) } }
-            PillButton(title: "全量重扫", busy: busy) { Task { await startScan(full: true) } }
         }
     }
 
     // MARK: 批量刮削
 
     private var scrapeCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             SetupTitle(text: "海报与简介")
-            NoteLine(text: "从豆瓣 / TMDB 拉取海报、简介和评分，结果写在视频同目录的 .nfo 里，Jellyfin、Kodi 都能直接读取。需要 NAS 能访问外网。")
+            NoteLine(text: "从豆瓣 / TMDB 拉取海报、简介和评分，结果写入视频同目录的 .nfo。NAS 需要能访问外网。")
 
             if let s = scrape {
                 if s.running == true {
-                    Bar(value: Double(s.percent ?? 0) / 100)
-                    Text("刮削中 \(s.done ?? 0) / \(s.total ?? 0) · 成功 \(s.ok ?? 0) · 失败 \(s.fail ?? 0)")
-                        .font(.system(size: 12, weight: .medium, design: .rounded))
-                        .foregroundColor(Color.palBlue)
-                    Text(s.current?.isEmpty == false ? "正在：\(s.current!)" : "准备中…")
-                        .font(.system(size: 11))
-                        .foregroundColor(Color.palMuted)
-                        .lineLimit(1)
-                    PillButton(title: "停止刮削", tint: .palWarn) { Task { await stopScrape() } }
+                    VStack(alignment: .leading, spacing: 8) {
+                        Bar(value: Double(s.percent ?? 0) / 100)
+                        Text("刮削中 \(s.done ?? 0) / \(s.total ?? 0) · 成功 \(s.ok ?? 0) · 失败 \(s.fail ?? 0)")
+                            .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                            .foregroundColor(Color.palBlue)
+                        Text(s.current?.isEmpty == false ? "正在：\(s.current!)" : "准备中…")
+                            .font(.system(size: 11.5))
+                            .foregroundColor(Color.palMuted)
+                            .lineLimit(1)
+                        PillButton(title: "停止刮削", tint: .palWarn) { Task { await stopScrape() } }
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(Color.palBlue.opacity(0.06))
+                    )
                 } else if (s.total ?? 0) > 0 {
-                    NoteLine(text: (s.fail ?? 0) > 0
-                             ? "上次刮削：成功 \(s.ok ?? 0) / 共 \(s.total ?? 0) 部，失败 \(s.fail ?? 0) 项"
-                             : "上次刮削：\(s.total ?? 0) 部全部成功",
-                             color: (s.fail ?? 0) > 0 ? .palWarn : .palOk)
-                    ForEach((s.failed ?? []).prefix(8)) { f in
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(f.title ?? "")
-                                .font(.system(size: 12, weight: .medium))
+                    let failed = s.failed ?? []
+                    let hasFail = (s.fail ?? 0) > 0
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: hasFail ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                                .font(.system(size: 13))
+                                .foregroundColor(hasFail ? Color.palWarn : Color.palOk)
+                                .padding(.top, 1)
+                            Text(hasFail
+                                 ? "上次刮削：成功 \(s.ok ?? 0) / 共 \(s.total ?? 0) 部，失败 \(s.fail ?? 0) 项"
+                                 : "上次刮削：\(s.total ?? 0) 部全部成功")
+                                .font(.system(size: 12.5, weight: .medium))
                                 .foregroundColor(Color.palText)
-                                .lineLimit(1)
-                            Text(f.error ?? "失败")
-                                .font(.system(size: 11))
-                                .foregroundColor(Color.palMuted)
-                                .lineLimit(1)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        if !failed.isEmpty {
+                            VStack(alignment: .leading, spacing: 9) {
+                                ForEach(Array(failed.prefix(5))) { f in
+                                    HStack(alignment: .top, spacing: 8) {
+                                        Circle()
+                                            .fill(Color.palWarn.opacity(0.8))
+                                            .frame(width: 5, height: 5)
+                                            .padding(.top, 5)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(f.title ?? "")
+                                                .font(.system(size: 12.5, weight: .medium))
+                                                .foregroundColor(Color.palText)
+                                                .lineLimit(1)
+                                            Text(f.error ?? "失败")
+                                                .font(.system(size: 11))
+                                                .foregroundColor(Color.palMuted)
+                                                .lineLimit(2)
+                                                .fixedSize(horizontal: false, vertical: true)
+                                        }
+                                        Spacer(minLength: 0)
+                                    }
+                                }
+                                if failed.count > 5 {
+                                    Text("另有 \(failed.count - 5) 项失败未显示")
+                                        .font(.system(size: 11))
+                                        .foregroundColor(Color.palMuted)
+                                }
+                            }
+                            .padding(11)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(Color.palField.opacity(0.65))
+                            )
                         }
                     }
                 }
+            }
+
+            if !scrapeNote.isEmpty {
+                NoteLine(text: scrapeNote, color: scrapeNoteColor)
             }
 
             HStack(spacing: 10) {
@@ -571,7 +801,7 @@ struct VideoSettingsSheet: View {
                 PillButton(title: "全部重新刮削", busy: busy) { Task { await startScrape("all") } }
             }
         }
-        .cardBackground(padding: 14)
+        .cardBackground(padding: 16)
     }
 
     // MARK: 刮削设置
@@ -579,36 +809,49 @@ struct VideoSettingsSheet: View {
     private var scrapeConfigCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             SetupTitle(text: "刮削设置")
-            NoteLine(text: "自动 = TMDB → 豆瓣 → MetaTube：先查 TMDB（配了 Key 才走），没结果或连不上再降级豆瓣，最后用 MetaTube 兜底（仅番号类影片，需先在 Docker 里跑 metatube-server 容器）。NAS 连不上 api.themoviedb.org 时，在「HTTP 代理」里填代理地址即可让 TMDB 生效。")
+            NoteLine(text: "来源顺序：TMDB → 豆瓣 → MetaTube。TMDB 需要配置 Key；NAS 连不上 api.themoviedb.org 时填写 HTTP 代理。")
+            NoteLine(text: "MetaTube 仅用于番号类影片，需要先在 Docker 运行 metatube-server。")
 
-            SegmentPills(items: [
-                Pill(id: "auto", title: "自动"),
-                Pill(id: "douban", title: "豆瓣"),
-                Pill(id: "tmdb", title: "TMDB"),
-                Pill(id: "metatube", title: "MetaTube"),
-            ], selection: $provider)
+            VStack(alignment: .leading, spacing: 8) {
+                Text("优先来源")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(Color.palMuted)
+                SegmentPills(items: [
+                    Pill(id: "auto", title: "自动"),
+                    Pill(id: "douban", title: "豆瓣"),
+                    Pill(id: "tmdb", title: "TMDB"),
+                    Pill(id: "metatube", title: "MetaTube"),
+                ], selection: $provider)
+            }
 
-            FieldRow(title: "豆瓣 Cookie", text: $cookie, placeholder: "选填，被限流时填自己的")
-            FieldRow(title: "TMDB Key", text: $tmdbKey, placeholder: "选填，TMDB v3 API Key")
-            FieldRow(title: "MetaTube 地址", text: $metatubeUrl, keyboard: .URL,
-                     placeholder: "默认 http://127.0.0.1:5800")
-            FieldRow(title: "HTTP 代理", text: $proxy, keyboard: .URL, placeholder: "选填，http://192.168.1.2:7890")
-            FieldRow(title: "每部间隔", hint: "秒", text: $interval, keyboard: .decimalPad, placeholder: "1.5")
+            VStack(spacing: 12) {
+                FieldRow(title: "TMDB Key", text: $tmdbKey, placeholder: "选填，TMDB v3 API Key")
+                FieldRow(title: "豆瓣 Cookie", text: $cookie, placeholder: "选填，被限流时填自己的")
+                FieldRow(title: "MetaTube 地址", text: $metatubeUrl, keyboard: .URL,
+                         placeholder: "默认 http://127.0.0.1:5800")
+                FieldRow(title: "HTTP 代理", text: $proxy, keyboard: .URL, placeholder: "选填，http://192.168.1.2:7890")
+                FieldRow(title: "每部间隔", hint: "秒", text: $interval, keyboard: .decimalPad, placeholder: "1.5")
+            }
 
             HStack(spacing: 10) {
                 PillButton(title: "保存设置", primary: true, busy: busy) { Task { await saveScrapeConfig() } }
                 PillButton(title: "测试连通性", busy: testing) { Task { await runTest() } }
             }
 
+            if !configNote.isEmpty {
+                NoteLine(text: configNote, color: configNoteColor)
+            }
+
             if testing {
                 NoteLine(text: "测试中，最多等 20 秒…")
             } else if !tests.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 10) {
                     ForEach(tests) { t in
                         HStack(alignment: .top, spacing: 8) {
                             Image(systemName: (t.ok == true) ? "checkmark.circle.fill" : "xmark.circle.fill")
                                 .font(.system(size: 12))
                                 .foregroundColor((t.ok == true) ? Color.palOk : Color.palBad)
+                                .padding(.top, 1)
                             Text(t.name ?? "")
                                 .font(.system(size: 12, weight: .medium))
                                 .foregroundColor(Color.palText)
@@ -617,12 +860,19 @@ struct VideoSettingsSheet: View {
                                 .font(.system(size: 11))
                                 .foregroundColor(Color.palMuted)
                                 .lineLimit(2)
+                                .multilineTextAlignment(.trailing)
                         }
                     }
                 }
+                .padding(11)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color.palField.opacity(0.65))
+                )
             }
         }
-        .cardBackground(padding: 14)
+        .cardBackground(padding: 16)
     }
 
     // MARK: 动作
@@ -630,6 +880,16 @@ struct VideoSettingsSheet: View {
     private func say(_ s: String, _ c: Color) {
         note = s
         noteColor = c
+    }
+
+    private func scrapeSay(_ s: String, _ c: Color) {
+        scrapeNote = s
+        scrapeNoteColor = c
+    }
+
+    private func configSay(_ s: String, _ c: Color) {
+        configNote = s
+        configNoteColor = c
     }
 
     @MainActor
@@ -714,7 +974,7 @@ struct VideoSettingsSheet: View {
             scrape = try await api.scrapeStart(mode: mode).scrape
             pollScrape()
         } catch {
-            say(error.localizedDescription, .palBad)
+            scrapeSay(error.localizedDescription, .palBad)
         }
     }
 
@@ -749,9 +1009,9 @@ struct VideoSettingsSheet: View {
                                               metatubeUrl: metatubeUrl.trimmingCharacters(in: .whitespaces),
                                               proxy: proxy.trimmingCharacters(in: .whitespaces),
                                               interval: interval.trimmingCharacters(in: .whitespaces))
-            say("刮削设置已保存", .palOk)
+            configSay("刮削设置已保存", .palOk)
         } catch {
-            say("保存失败：\(error.localizedDescription)", .palBad)
+            configSay("保存失败：\(error.localizedDescription)", .palBad)
         }
     }
 
@@ -762,8 +1022,9 @@ struct VideoSettingsSheet: View {
         defer { testing = false }
         do {
             tests = try await api.scrapeTest().results ?? []
+            configSay("", .palMuted)
         } catch {
-            say("测试失败：\(error.localizedDescription)", .palBad)
+            configSay("测试失败：\(error.localizedDescription)", .palBad)
         }
     }
 }
