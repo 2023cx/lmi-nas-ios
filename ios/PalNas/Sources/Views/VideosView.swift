@@ -167,6 +167,7 @@ struct SeriesView: View {
 
     // 详情页工具：刮削 / 编辑资料 / 下载
     @State private var scrapeBusy = false
+    @State private var rescanBusy = false
     @State private var lastScrapeProvider: String?
     @State private var showSidAlert = false
     @State private var sidText = ""
@@ -430,19 +431,26 @@ struct SeriesView: View {
                 }
                 .buttonStyle(CardButtonStyle())
 
-                if !isMovie, resume != nil {
+                if !isMovie {
                     Button {
-                        if let f = episodes.first { playing = PlayItem(id: f.id, title: f.title ?? "") }
+                        Task { await refreshSeries() }
                     } label: {
-                        Image(systemName: "arrow.counterclockwise")
-                            .font(.system(size: 16, weight: .medium))
-                            .foregroundColor(Color.palText)
-                            .frame(width: 54, height: 54)
-                            .background(Circle().fill(Color.white))
-                            .shadow(color: .black.opacity(0.10), radius: 10, y: 4)
+                        Group {
+                            if rescanBusy {
+                                ProgressView().tint(Color.palText).scaleEffect(0.8)
+                            } else {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 16, weight: .medium))
+                                    .foregroundColor(Color.palText)
+                            }
+                        }
+                        .frame(width: 54, height: 54)
+                        .background(Circle().fill(Color.white))
+                        .shadow(color: .black.opacity(0.10), radius: 10, y: 4)
                     }
                     .buttonStyle(CardButtonStyle())
-                    .accessibilityLabel("从第 1 集开始播放")
+                    .disabled(rescanBusy || scrapeBusy)
+                    .accessibilityLabel("刷新剧集目录")
                 }
             }
         }
@@ -513,6 +521,37 @@ struct SeriesView: View {
         }
         .buttonStyle(.plain)
         .disabled(busy)
+    }
+
+    /// 重新拉取这部剧所在目录的集数（网盘现场列目录，不走 2 分钟缓存），
+    /// 新增的集入库并沿用本剧刮削信息；然后刷新页面的集数和选集列表。
+    @MainActor
+    private func refreshSeries() async {
+        guard let api = app.api, !rescanBusy else { return }
+        rescanBusy = true
+        error = nil
+        defer { rescanBusy = false }
+        do {
+            let r = try await api.videoRescanSeries(detail?.title ?? fallback.series ?? title)
+            if r.ok == true {
+                let added = r.added ?? 0
+                let removed = r.removed ?? 0
+                let total = r.total ?? 0
+                if added > 0 {
+                    note = "目录已刷新：新增 \(added) 集" + (removed > 0 ? "，移除 \(removed) 集" : "") + "，共 \(total) 集"
+                } else if removed > 0 {
+                    note = "目录已刷新：移除 \(removed) 集，共 \(total) 集"
+                } else {
+                    note = "目录已是最新，共 \(total) 集"
+                }
+                NotificationCenter.default.post(name: .palVideosChanged, object: nil)
+                await load()
+            } else {
+                self.error = r.error ?? "刷新目录失败"
+            }
+        } catch {
+            self.error = error.localizedDescription
+        }
     }
 
     @MainActor

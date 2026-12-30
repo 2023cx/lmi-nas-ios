@@ -448,6 +448,16 @@ struct VideoScrapeResp: Decodable {
     var item: SeriesDetail.Item?
 }
 
+/// 刷新单部剧目录（POST /api/series/rescan）
+struct VideoRescanResp: Decodable {
+    var ok: Bool?
+    var title: String?
+    var added: Int?
+    var removed: Int?
+    var total: Int?
+    var error: String?
+}
+
 /// 手写元数据（POST /api/nfo/<id>）
 struct VideoNFOResp: Decodable {
     var ok: Bool?

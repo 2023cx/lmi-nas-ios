@@ -502,6 +502,12 @@ struct PalAPI {
         try await get(SeriesDetail.self, .video, "/api/series", ["title": title])
     }
 
+    /// 重新列这部剧所在的网盘/本地目录，把新增的集入库、删掉的集清掉并补刮削
+    func videoRescanSeries(_ title: String) async throws -> VideoRescanResp {
+        try await post(VideoRescanResp.self, .video, "/api/series/rescan",
+                       ["title": title], timeout: 120)
+    }
+
     /// 单部影片（电影）的详情，字段和剧集详情的 item 一致
     func videoItem(id: Int) async throws -> SeriesDetail.Item {
         let d = try await get(SeriesDetail.self, .video, "/api/item/\(id)")
