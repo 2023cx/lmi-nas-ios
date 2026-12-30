@@ -455,6 +455,7 @@ struct VLCPlayerScreen: View {
     @State private var hudTask: Task<Void, Never>?
     @State private var brightnessTouched = false
     @State private var brightnessBefore: CGFloat = 0.5
+    @State private var isPortrait = UIScreen.main.bounds.height > UIScreen.main.bounds.width
 
     private var currentIndex: Int? {
         episodes.firstIndex { $0.id == currentEpisodeId }
@@ -551,25 +552,24 @@ struct VLCPlayerScreen: View {
             }
 
             // 常驻但淡入淡出：控件隐藏时让点击穿过去，避免占位挡住上面的手势层
-            controls
+            controls(portrait: isPortrait)
                 .opacity(showControls && !locked && !controller.pipActive ? 1 : 0)
                 .allowsHitTesting(showControls && !locked && !controller.pipActive)
                 .animation(.easeInOut(duration: 0.18), value: showControls)
 
-            // 右侧锁屏按钮：锁屏后只留这一个按钮
+            // 竖屏时功能按钮放到画面左右两侧（和锁屏按钮同款位置），底部只留播放控制与进度条
+            // 横屏保持底部一排展开
             if (locked || showControls) && !controller.pipActive {
-                HStack {
-                    Spacer()
-                    Button { toggleLock() } label: {
-                        Image(systemName: locked ? "lock.fill" : "lock.open")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundColor(locked ? Color.palWarn : .white)
-                            .frame(width: 40, height: 40)
-                            .background(Circle().fill(Color.black.opacity(locked ? 0.72 : 0.42)))
-                            .overlay(Circle().stroke(Color.white.opacity(0.15), lineWidth: 1))
+                Group {
+                    if isPortrait && !locked {
+                        portraitSideControls
+                    } else {
+                        HStack {
+                            Spacer()
+                            lockButton()
+                                .padding(.trailing, 12)
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .padding(.trailing, 12)
                 }
                 .animation(.easeInOut(duration: 0.18), value: showControls)
             }
@@ -578,6 +578,19 @@ struct VLCPlayerScreen: View {
                 panelOverlay
             }
         }
+        .background(
+            GeometryReader { geo in
+                Color.clear
+                    .onAppear {
+                        let p = geo.size.height > geo.size.width
+                        if p != isPortrait { isPortrait = p }
+                    }
+                    .onChange(of: geo.size) { sz in
+                        let p = sz.height > sz.width
+                        if p != isPortrait { isPortrait = p }
+                    }
+            }
+        )
         .statusBarHidden(true)
         .onAppear {
             keepAwake(true)
@@ -831,7 +844,7 @@ struct VLCPlayerScreen: View {
 
     // MARK: - 控件
 
-    private var controls: some View {
+    private func controls(portrait: Bool) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 Button(action: onClose) {
@@ -865,30 +878,34 @@ struct VLCPlayerScreen: View {
                 // 图标分布在播放键左右两侧，和安卓端一致：左侧倍速/字幕，中间切集与播放控制，右侧音量/选集/画中画
                 ZStack {
                     HStack(spacing: 0) {
-                        HStack(spacing: 10) {
-                            roundIconButton("gauge.with.needle",
-                                            active: abs(controller.rate - 1.0) > 0.001,
-                                            label: "倍速") {
-                                openPanel(.speed)
-                            }
-                            roundIconButton("captions.bubble",
-                                            active: controller.selectedSubtitleIndex != nil,
-                                            label: "字幕") {
-                                openPanel(.subtitle)
+                        if !portrait {
+                            HStack(spacing: 10) {
+                                roundIconButton("gauge.with.needle",
+                                                active: abs(controller.rate - 1.0) > 0.001,
+                                                label: "倍速") {
+                                    openPanel(.speed)
+                                }
+                                roundIconButton("captions.bubble",
+                                                active: controller.selectedSubtitleIndex != nil,
+                                                label: "字幕") {
+                                    openPanel(.subtitle)
+                                }
                             }
                         }
                         Spacer(minLength: 8)
-                        HStack(spacing: 10) {
-                            roundIconButton("speaker.wave.2.fill", active: false, label: "音量") {
-                                openPanel(.volume)
-                            }
-                            if !episodes.isEmpty {
-                                roundIconButton("list.bullet", active: false, label: "选集") {
-                                    openPanel(.episodes)
+                        if !portrait {
+                            HStack(spacing: 10) {
+                                roundIconButton("speaker.wave.2.fill", active: false, label: "音量") {
+                                    openPanel(.volume)
                                 }
-                            }
-                            roundIconButton("pip.enter", active: controller.pipActive, label: "画中画") {
-                                startPiP()
+                                if !episodes.isEmpty {
+                                    roundIconButton("list.bullet", active: false, label: "选集") {
+                                        openPanel(.episodes)
+                                    }
+                                }
+                                roundIconButton("pip.enter", active: controller.pipActive, label: "画中画") {
+                                    startPiP()
+                                }
                             }
                         }
                     }
@@ -994,13 +1011,63 @@ struct VLCPlayerScreen: View {
         .disabled(disabled)
     }
 
+    /// 竖屏时把功能按钮竖着排在画面左右两侧，避免底部一排挤在一起
+    private var portraitSideControls: some View {
+        HStack(spacing: 0) {
+            VStack(spacing: 12) {
+                roundIconButton("gauge.with.needle",
+                                active: abs(controller.rate - 1.0) > 0.001,
+                                label: "倍速", size: 40) {
+                    openPanel(.speed)
+                }
+                roundIconButton("captions.bubble",
+                                active: controller.selectedSubtitleIndex != nil,
+                                label: "字幕", size: 40) {
+                    openPanel(.subtitle)
+                }
+                if !episodes.isEmpty {
+                    roundIconButton("list.bullet", active: false, label: "选集", size: 40) {
+                        openPanel(.episodes)
+                    }
+                }
+            }
+            Spacer(minLength: 8)
+            VStack(spacing: 12) {
+                roundIconButton("speaker.wave.2.fill", active: false, label: "音量", size: 40) {
+                    openPanel(.volume)
+                }
+                roundIconButton("pip.enter", active: controller.pipActive, label: "画中画", size: 40) {
+                    startPiP()
+                }
+                lockButton()
+            }
+        }
+        .padding(.horizontal, 12)
+        .opacity(showControls && !locked ? 1 : 0)
+        .allowsHitTesting(showControls && !locked)
+    }
+
+    private func lockButton() -> some View {
+        Button { toggleLock() } label: {
+            Image(systemName: locked ? "lock.fill" : "lock.open")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundColor(locked ? Color.palWarn : .white)
+                .frame(width: 40, height: 40)
+                .background(Circle().fill(Color.black.opacity(locked ? 0.72 : 0.42)))
+                .overlay(Circle().stroke(Color.white.opacity(0.15), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(locked ? "解锁" : "锁屏")
+    }
+
     private func roundIconButton(_ icon: String, active: Bool, label: String,
+                                 size: CGFloat = 36,
                                  action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: 15, weight: .semibold))
+                .font(.system(size: size * 0.42, weight: .semibold))
                 .foregroundColor(active ? .white : .white.opacity(0.9))
-                .frame(width: 36, height: 36)
+                .frame(width: size, height: size)
                 .background(Circle().fill(active ? Color.palBlue.opacity(0.85) : Color.black.opacity(0.4)))
                 .overlay(Circle().stroke(Color.white.opacity(active ? 0 : 0.14), lineWidth: 1))
         }
