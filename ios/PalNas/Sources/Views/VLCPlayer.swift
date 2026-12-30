@@ -835,12 +835,13 @@ struct VLCPlayerScreen: View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 Button(action: onClose) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 13, weight: .semibold))
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 16, weight: .semibold))
                         .foregroundColor(.white)
-                        .frame(width: 32, height: 32)
+                        .frame(width: 34, height: 34)
                         .background(Circle().fill(Color.black.opacity(0.45)))
                 }
+                .buttonStyle(.plain)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title)
                         .font(.system(size: 13.5, weight: .semibold))
@@ -861,63 +862,72 @@ struct VLCPlayerScreen: View {
             Spacer()
 
             VStack(spacing: 8) {
-                // 上一集 / 快退 / 播放 / 快进 / 下一集
-                HStack(spacing: 18) {
-                    if !episodes.isEmpty {
-                        transportButton("backward.end.fill", size: 20, disabled: !canPrev) {
-                            onPrevEpisode?()
-                            scheduleHide()
+                // 图标分布在播放键左右两侧，和安卓端一致：左侧倍速/字幕，中间切集与播放控制，右侧音量/选集/画中画
+                ZStack {
+                    HStack(spacing: 0) {
+                        HStack(spacing: 10) {
+                            roundIconButton("gauge.with.needle",
+                                            active: abs(controller.rate - 1.0) > 0.001,
+                                            label: "倍速") {
+                                openPanel(.speed)
+                            }
+                            roundIconButton("captions.bubble",
+                                            active: controller.selectedSubtitleIndex != nil,
+                                            label: "字幕") {
+                                openPanel(.subtitle)
+                            }
+                        }
+                        Spacer(minLength: 8)
+                        HStack(spacing: 10) {
+                            roundIconButton("speaker.wave.2.fill", active: false, label: "音量") {
+                                openPanel(.volume)
+                            }
+                            if !episodes.isEmpty {
+                                roundIconButton("list.bullet", active: false, label: "选集") {
+                                    openPanel(.episodes)
+                                }
+                            }
+                            roundIconButton("pip.enter", active: controller.pipActive, label: "画中画") {
+                                startPiP()
+                            }
                         }
                     }
-                    Button { controller.skip(-15); scheduleHide() } label: {
-                        Image(systemName: "gobackward.15")
-                            .font(.system(size: 22))
-                            .foregroundColor(.white)
-                            .frame(width: 40, height: 40)
-                    }
-                    .buttonStyle(.plain)
-                    Button { controller.toggle(); scheduleHide() } label: {
-                        Image(systemName: controller.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 30))
-                            .foregroundColor(.white)
-                            .frame(width: 54, height: 54)
-                    }
-                    .buttonStyle(.plain)
-                    Button { controller.skip(15); scheduleHide() } label: {
-                        Image(systemName: "goforward.15")
-                            .font(.system(size: 22))
-                            .foregroundColor(.white)
-                            .frame(width: 40, height: 40)
-                    }
-                    .buttonStyle(.plain)
-                    if !episodes.isEmpty {
-                        transportButton("forward.end.fill", size: 20, disabled: !canNext) {
-                            onNextEpisode?()
-                            scheduleHide()
-                        }
-                    }
-                }
+                    .padding(.horizontal, 16)
 
-                // 倍速 / 字幕 / 音量 / 选集 / 画中画
-                HStack(spacing: 8) {
-                    optionButton(title: rateText(controller.rate), icon: "gauge.with.needle",
-                                 active: abs(controller.rate - 1.0) > 0.001) {
-                        openPanel(.speed)
-                    }
-                    optionButton(title: "字幕", icon: "captions.bubble",
-                                 active: controller.selectedSubtitleIndex != nil) {
-                        openPanel(.subtitle)
-                    }
-                    optionButton(title: "音量", icon: "speaker.wave.2.fill", active: false) {
-                        openPanel(.volume)
-                    }
-                    if !episodes.isEmpty {
-                        optionButton(title: "选集", icon: "list.bullet", active: false) {
-                            openPanel(.episodes)
+                    HStack(spacing: 14) {
+                        if !episodes.isEmpty {
+                            transportButton("backward.end.fill", size: 18, disabled: !canPrev) {
+                                onPrevEpisode?()
+                                scheduleHide()
+                            }
                         }
-                    }
-                    optionButton(title: "画中画", icon: "pip.enter", active: controller.pipActive) {
-                        startPiP()
+                        Button { controller.skip(-15); scheduleHide() } label: {
+                            Image(systemName: "gobackward.15")
+                                .font(.system(size: 21))
+                                .foregroundColor(.white)
+                                .frame(width: 38, height: 40)
+                        }
+                        .buttonStyle(.plain)
+                        Button { controller.toggle(); scheduleHide() } label: {
+                            Image(systemName: controller.isPlaying ? "pause.fill" : "play.fill")
+                                .font(.system(size: 30))
+                                .foregroundColor(.white)
+                                .frame(width: 50, height: 54)
+                        }
+                        .buttonStyle(.plain)
+                        Button { controller.skip(15); scheduleHide() } label: {
+                            Image(systemName: "goforward.15")
+                                .font(.system(size: 21))
+                                .foregroundColor(.white)
+                                .frame(width: 38, height: 40)
+                        }
+                        .buttonStyle(.plain)
+                        if !episodes.isEmpty {
+                            transportButton("forward.end.fill", size: 18, disabled: !canNext) {
+                                onNextEpisode?()
+                                scheduleHide()
+                            }
+                        }
                     }
                 }
             }
@@ -931,7 +941,7 @@ struct VLCPlayerScreen: View {
                         .monospacedDigit()
                         .frame(width: 52, alignment: .leading)
 
-                    Slider(
+                    CompactSlider(
                         value: Binding(
                             get: { dragging ? dragValue : controller.position },
                             set: { v in
@@ -939,7 +949,7 @@ struct VLCPlayerScreen: View {
                                 if !dragging { controller.seek(to: v) }
                             }
                         ),
-                        in: 0...1,
+                        range: 0...1,
                         onEditingChanged: { editing in
                             if editing {
                                 dragging = true
@@ -951,7 +961,7 @@ struct VLCPlayerScreen: View {
                             }
                         }
                     )
-                    .tint(Color.palBlue)
+                    .frame(height: 22)
 
                     Text(fmt(controller.total))
                         .font(.system(size: 11, weight: .medium, design: .rounded))
@@ -984,23 +994,18 @@ struct VLCPlayerScreen: View {
         .disabled(disabled)
     }
 
-    private func optionButton(title: String, icon: String, active: Bool,
-                              action: @escaping () -> Void) -> some View {
+    private func roundIconButton(_ icon: String, active: Bool, label: String,
+                                 action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 5) {
-                Image(systemName: icon)
-                    .font(.system(size: 11, weight: .semibold))
-                Text(title)
-                    .font(.system(size: 12, weight: .medium))
-                    .lineLimit(1)
-            }
-            .foregroundColor(.white.opacity(active ? 1 : 0.9))
-            .padding(.horizontal, 11)
-            .frame(height: 32)
-            .background(Capsule().fill(active ? Color.palBlue : Color.black.opacity(0.45)))
-            .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 1))
+            Image(systemName: icon)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundColor(active ? .white : .white.opacity(0.9))
+                .frame(width: 36, height: 36)
+                .background(Circle().fill(active ? Color.palBlue.opacity(0.85) : Color.black.opacity(0.4)))
+                .overlay(Circle().stroke(Color.white.opacity(active ? 0 : 0.14), lineWidth: 1))
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(label)
     }
 
     private func toggleLock() {
@@ -1393,5 +1398,79 @@ struct VLCPlayerScreen: View {
             return t.isEmpty ? "第 \(e.id) 集" : t
         }
         return season > 1 ? "第\(season)季 第\(number)集" : "第 \(number) 集"
+    }
+}
+
+// MARK: - 小圆点进度条（系统 Slider 的拇指圆圈太大，这里换成 15pt 白色圆点）
+
+private struct CompactSlider: UIViewRepresentable {
+    @Binding var value: Double
+    var range: ClosedRange<Double>
+    var onEditingChanged: (Bool) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> UISlider {
+        let s = UISlider()
+        s.minimumValue = Float(range.lowerBound)
+        s.maximumValue = Float(range.upperBound)
+        s.minimumTrackTintColor = UIColor(Color.palBlue)
+        s.maximumTrackTintColor = UIColor.white.withAlphaComponent(0.25)
+        let thumb = Self.thumbImage(diameter: 15)
+        s.setThumbImage(thumb, for: .normal)
+        s.setThumbImage(thumb, for: .highlighted)
+        s.addTarget(context.coordinator, action: #selector(Coordinator.valueChanged(_:)), for: .valueChanged)
+        s.addTarget(context.coordinator, action: #selector(Coordinator.touchDown(_:)), for: .touchDown)
+        s.addTarget(context.coordinator, action: #selector(Coordinator.touchUp(_:)),
+                    for: [.touchUpInside, .touchUpOutside, .touchCancel])
+        return s
+    }
+
+    func updateUIView(_ uiView: UISlider, context: Context) {
+        context.coordinator.parent = self
+        guard !uiView.isTracking else { return }
+        let v = Float(min(range.upperBound, max(range.lowerBound, value)))
+        if abs(uiView.value - v) > 0.0005 {
+            uiView.value = v
+        }
+    }
+
+    private static func thumbImage(diameter: CGFloat) -> UIImage {
+        let size = CGSize(width: diameter, height: diameter)
+        return UIGraphicsImageRenderer(size: size).image { _ in
+            UIColor.white.setFill()
+            UIBezierPath(ovalIn: CGRect(origin: .zero, size: size)).fill()
+        }.withRenderingMode(.alwaysOriginal)
+    }
+
+    final class Coordinator: NSObject {
+        var parent: CompactSlider
+        private var editing = false
+
+        init(_ parent: CompactSlider) {
+            self.parent = parent
+        }
+
+        @objc func touchDown(_ sender: UISlider) {
+            if !editing {
+                editing = true
+                parent.onEditingChanged(true)
+            }
+        }
+
+        @objc func valueChanged(_ sender: UISlider) {
+            if !editing {
+                editing = true
+                parent.onEditingChanged(true)
+            }
+            parent.value = Double(sender.value)
+        }
+
+        @objc func touchUp(_ sender: UISlider) {
+            if editing {
+                editing = false
+                parent.onEditingChanged(false)
+            }
+        }
     }
 }
