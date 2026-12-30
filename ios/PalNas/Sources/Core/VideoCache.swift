@@ -338,7 +338,7 @@ final class VideoCacheManager: ObservableObject {
               let local = URL(string: "http://127.0.0.1:\(port)/video/\(id)") else {
             return remote
         }
-        if let s = store.snapshot(id) {
+        if let s = store.snapshot(id: id) {
             if s.isComplete {
                 states[id] = .cached
             } else if s.cachedBytes > 0, s.total > 0 {
