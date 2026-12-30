@@ -131,6 +131,21 @@ struct CinemaIndex {
         qualities = ["8K", "4K", "1080P", "720P", "SD"].filter { types.contains($0) }
     }
 
+    /// 当前页签下实际出现过的分类（按部数从多到少），用于片库顶部分类条
+    func categories(tab: CinemaTab, savedKeys: Set<String>) -> [String] {
+        var frequency: [String: Int] = [:]
+        for card in cards {
+            if tab == .movies && card.isShow { continue }
+            if tab == .shows && !card.isShow { continue }
+            if tab == .saved && !savedKeys.contains(card.watchKey) { continue }
+            for genre in Set(tags[card.id] ?? []) { frequency[genre, default: 0] += 1 }
+        }
+        return frequency.keys.sorted { a, b in
+            if frequency[a] == frequency[b] { return a < b }
+            return (frequency[a] ?? 0) > (frequency[b] ?? 0)
+        }
+    }
+
     func results(tab: CinemaTab, query: String, filter: CinemaFilter, saved: Set<String>, progress: [String: PlayHistory]) -> [VideoCard] {
         let terms = query.lowercased().split(whereSeparator: { $0.isWhitespace }).map(String.init)
         let matches = cards.filter { card in

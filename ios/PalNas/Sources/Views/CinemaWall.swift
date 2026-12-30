@@ -369,6 +369,19 @@ struct VideosView: View {
             } label: { Image(systemName: listMode ? "list.bullet" : "square.grid.2x2").frame(width: 36, height: 36) }
                 .foregroundColor(.white).accessibilityLabel("切换海报布局")
         }.padding(.horizontal, 16)
+        let categories = index.categories(tab: tab, savedKeys: Set(saved.map(\.watchKey)))
+        if !categories.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    categoryChip("全部", on: filter.genre.isEmpty) { filter.genre = "" }
+                    ForEach(categories, id: \.self) { name in
+                        categoryChip(name, on: filter.genre == name) {
+                            filter.genre = filter.genre == name ? "" : name
+                        }
+                    }
+                }.padding(.horizontal, 16)
+            }
+        }
         if !filter.labels.isEmpty {
             Button { filter = CinemaFilter() } label: {
                 HStack { Text(filter.labels.joined(separator: " · ")); Image(systemName: "xmark.circle.fill") }
@@ -389,6 +402,18 @@ struct VideosView: View {
                 ForEach(results) { card in tile(card, detailed: listMode) }
             }.padding(.horizontal, 15)
         }
+    }
+
+    private func categoryChip(_ title: String, on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 13, weight: on ? .bold : .medium))
+                .foregroundColor(on ? CinemaPalette.ink : Color.white.opacity(0.86))
+                .padding(.horizontal, 13).frame(height: 32)
+                .background(on ? CinemaPalette.ice : CinemaPalette.panel, in: Capsule())
+                .overlay(Capsule().stroke(.white.opacity(on ? 0 : 0.10), lineWidth: 0.6))
+        }.buttonStyle(.plain)
+            .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     private func tile(_ card: VideoCard, rank: Int? = nil, detailed: Bool = false) -> some View {
