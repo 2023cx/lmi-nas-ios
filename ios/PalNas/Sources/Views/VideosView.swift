@@ -764,7 +764,6 @@ struct SeriesView: View {
 
     private func episodeRow(_ e: VideoCard) -> some View {
         let h = history[e.id]
-        let name = episodeName(e)
         return Button {
             playing = PlayItem(id: e.id, title: e.title ?? "")
         } label: {
@@ -773,7 +772,7 @@ struct SeriesView: View {
                     .frame(width: 116, height: 66)
 
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(name.isEmpty ? episodeLabel(e) : name)
+                    Text(episodeLabel(e))
                         .font(.system(size: 14, weight: .medium))
                         .foregroundColor(Color.palText)
                         .lineLimit(1)
@@ -857,27 +856,6 @@ struct SeriesView: View {
             return "第 \(s) 季 第 \(e.episode ?? 0) 集"
         }
         return "第 \(e.episode ?? 0) 集"
-    }
-
-    /// 集名。服务端没有真正的集名时，标题是拼出来的「剧名 S01E02」，这里把编号和重复的剧名去掉；
-    /// 去完什么都不剩，就拿文件名（不含扩展名）兜底。
-    private func episodeName(_ e: VideoCard) -> String {
-        var t = (e.title ?? "").trimmingCharacters(in: .whitespaces)
-        t = t.replacingOccurrences(of: #"(?i)(?<![A-Za-z])S\d{1,2}\s*[.xX-]?\s*E\d{1,3}(?!\d)"#,
-                                   with: "", options: .regularExpression)
-        t = t.replacingOccurrences(of: #"(?i)(?<![A-Za-z])EP?\s*\d{1,3}(?!\d)"#, with: "", options: .regularExpression)
-        t = t.replacingOccurrences(of: #"第\s*\d+\s*[集话]"#, with: "", options: .regularExpression)
-        for prefix in [e.series, detail?.title, title] {
-            if let p = prefix?.trimmingCharacters(in: .whitespaces), !p.isEmpty,
-               t.range(of: p, options: [.caseInsensitive, .anchored]) != nil {
-                t = String(t.dropFirst(p.count))
-            }
-        }
-        t = t.trimmingCharacters(in: CharacterSet(charactersIn: " \t-_.·[]【】()（）:："))
-        if t.isEmpty, let p = e.path {
-            t = ((p as NSString).lastPathComponent as NSString).deletingPathExtension
-        }
-        return t
     }
 
     // MARK: - 数据
