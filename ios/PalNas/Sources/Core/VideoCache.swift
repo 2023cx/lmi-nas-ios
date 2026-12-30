@@ -3,6 +3,8 @@ import Foundation
 /// 视频缓存的分块文件存储：按字节区间记录哪些部分已经缓存，支持稀疏文件。
 /// 所有读写都在锁内完成；代理层只通过这里读写缓存，不直接碰文件。
 final class VideoCacheStore {
+    static let maxBytes: Int64 = 8 * 1024 * 1024 * 1024
+
     struct Snapshot {
         let total: Int64
         let contentType: String
@@ -24,6 +26,7 @@ final class VideoCacheStore {
     private var metas: [Int: Meta] = [:]
     private var lastSave: [Int: TimeInterval] = [:]
     private var bytesSinceSave: [Int: Int64] = [:]
+    private var lastUsed: [Int: Date] = [:]
     private var _totalCachedBytes: Int64 = 0
 
     var totalCachedBytes: Int64 {
@@ -80,12 +83,19 @@ final class VideoCacheStore {
         return cachedBytes(m.ranges) >= m.total
     }
 
+    func touch(id: Int) {
+        lock.lock()
+        lastUsed[id] = Date()
+        lock.unlock()
+    }
+
     /// 从缓存文件读取一段数据（调用方保证这段已经在缓存区间内）
     func read(id: Int, offset: Int64, length: Int) -> Data? {
         guard length > 0 else { return nil }
         lock.lock()
         defer { lock.unlock() }
         guard let m = metas[id], offset >= 0, offset + Int64(length) <= m.total else { return nil }
+        lastUsed[id] = Date()
         let url = dataURL(id)
         guard let h = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? h.close() }
@@ -127,6 +137,7 @@ final class VideoCacheStore {
         metas[id] = m
         lastSave[id] = Date().timeIntervalSinceReferenceDate
         bytesSinceSave[id] = 0
+        lastUsed[id] = Date()
         persistLocked(id, force: true)
         return true
     }
@@ -159,7 +170,11 @@ final class VideoCacheStore {
             _totalCachedBytes = max(0, _totalCachedBytes + (after - before))
         }
         bytesSinceSave[id, default: 0] += count
+        lastUsed[id] = Date()
         persistLocked(id, force: false)
+        if after >= m.total, _totalCachedBytes > Self.maxBytes {
+            evictCompletedLocked(keeping: id)
+        }
         return (after, m.total)
     }
 
@@ -184,6 +199,7 @@ final class VideoCacheStore {
         metas.removeAll()
         lastSave.removeAll()
         bytesSinceSave.removeAll()
+        lastUsed.removeAll()
         _totalCachedBytes = 0
     }
 
@@ -238,8 +254,22 @@ final class VideoCacheStore {
         metas.removeValue(forKey: id)
         lastSave.removeValue(forKey: id)
         bytesSinceSave.removeValue(forKey: id)
+        lastUsed.removeValue(forKey: id)
         try? fm.removeItem(at: dataURL(id))
         try? fm.removeItem(at: metaURL(id))
+    }
+
+    /// 超出 8 GB 时，从最久没看过的「完整缓存」开始删；当前正在看的这条不删
+    private func evictCompletedLocked(keeping: Int) {
+        var candidates: [(Int, Date)] = []
+        for (id, m) in metas where id != keeping && cachedBytes(m.ranges) >= m.total {
+            candidates.append((id, lastUsed[id] ?? .distantPast))
+        }
+        candidates.sort { $0.1 < $1.1 }
+        for (id, _) in candidates {
+            if _totalCachedBytes <= Self.maxBytes { break }
+            removeFilesLocked(id)
+        }
     }
 
     /// 1.0.53 留下的是完整 v_<id>.mp4：直接转成完整缓存
@@ -289,6 +319,7 @@ final class VideoCacheStore {
             })
             let cleanMeta = Meta(total: m.total, contentType: m.contentType, ranges: clean)
             metas[id] = cleanMeta
+            lastUsed[id] = Date()
             _totalCachedBytes += cachedBytes(clean)
         }
         // 没有元数据的 .palcache 是中断留下的半成品，删掉重来
@@ -319,6 +350,7 @@ final class VideoCacheManager: ObservableObject {
     private let proxy: LocalVideoProxy
     private let portLock = NSLock()
     private var proxyPort: UInt16?
+    private var portFailed = false
     private var portWaiters: [CheckedContinuation<UInt16?, Never>] = []
 
     private init() {
@@ -350,6 +382,7 @@ final class VideoCacheManager: ObservableObject {
               let local = URL(string: "http://127.0.0.1:\(port)/video/\(id)") else {
             return remote
         }
+        store.touch(id: id)
         if let s = store.snapshot(id: id) {
             if s.isComplete {
                 states[id] = .cached
@@ -385,6 +418,9 @@ final class VideoCacheManager: ObservableObject {
             if let p = proxyPort {
                 portLock.unlock()
                 cont.resume(returning: p)
+            } else if portFailed {
+                portLock.unlock()
+                cont.resume(returning: nil)
             } else {
                 portWaiters.append(cont)
                 portLock.unlock()
@@ -395,6 +431,7 @@ final class VideoCacheManager: ObservableObject {
     private func setPort(_ port: UInt16?) {
         portLock.lock()
         proxyPort = port
+        if port == nil { portFailed = true }
         let waiters = portWaiters
         portWaiters.removeAll()
         portLock.unlock()

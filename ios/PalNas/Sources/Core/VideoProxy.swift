@@ -471,7 +471,7 @@ private final class ProxyConnection: NSObject, URLSessionDataDelegate {
 
         if sendUnknownHeaders {
             sendUnknownHeaders = false
-            let partial = (clientRangeHeader != nil) || status == 206
+            let partial = clientRangeHeader != nil
             let length = max(0, upEnd - upStart + 1)
             sendResponseHeaders(status: partial ? 206 : 200,
                                 contentType: ct,
@@ -553,7 +553,8 @@ private final class ProxyConnection: NSObject, URLSessionDataDelegate {
     private func enqueueBody(_ data: Data) {
         pending.append(data)
         pendingBytes += Int64(data.count)
-        if pendingBytes > 4 * 1024 * 1024, !upstreamSuspended, let t = upstreamTask {
+        if pendingBytes > 4 * 1024 * 1024, !upstreamSuspended, let t = upstreamTask,
+           t.state == .running {
             upstreamSuspended = true
             t.suspend()
         }
@@ -580,7 +581,7 @@ private final class ProxyConnection: NSObject, URLSessionDataDelegate {
                 }
                 if self.upstreamSuspended, self.pendingBytes < 1024 * 1024, let t = self.upstreamTask {
                     self.upstreamSuspended = false
-                    t.resume()
+                    if t.state == .suspended { t.resume() }
                 }
                 self.pump()
             }
@@ -604,7 +605,7 @@ private final class ProxyConnection: NSObject, URLSessionDataDelegate {
             onState?(mediaId, 0, 0, false)
         }
         if let t = upstreamTask {
-            if upstreamSuspended { t.resume() }
+            if t.state == .suspended { t.resume() }
             t.cancel()
         }
         upstreamTask = nil
