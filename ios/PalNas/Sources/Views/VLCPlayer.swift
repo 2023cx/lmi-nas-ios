@@ -394,6 +394,30 @@ struct VLCPlayerScreen: View {
     var onPrevEpisode: (() -> Void)? = nil
     var onNextEpisode: (() -> Void)? = nil
 
+    init(url: URL,
+         title: String,
+         onClose: @escaping () -> Void,
+         onFallback: @escaping (String) -> Void,
+         controller: VLCPlayerController,
+         episodes: [VideoCard] = [],
+         currentEpisodeId: Int? = nil,
+         seriesTitle: String = "",
+         onSelectEpisode: ((VideoCard) -> Void)? = nil,
+         onPrevEpisode: (() -> Void)? = nil,
+         onNextEpisode: (() -> Void)? = nil) {
+        self.url = url
+        self.title = title
+        self.onClose = onClose
+        self.onFallback = onFallback
+        _controller = ObservedObject(wrappedValue: controller)
+        self.episodes = episodes
+        self.currentEpisodeId = currentEpisodeId
+        self.seriesTitle = seriesTitle
+        self.onSelectEpisode = onSelectEpisode
+        self.onPrevEpisode = onPrevEpisode
+        self.onNextEpisode = onNextEpisode
+    }
+
     private enum PlayerPanel: String, Identifiable {
         case speed, subtitle, volume, episodes
         var id: String { rawValue }

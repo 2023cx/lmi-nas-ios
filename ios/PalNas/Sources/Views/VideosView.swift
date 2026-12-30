@@ -1058,7 +1058,7 @@ struct PlayerView: View {
     }
 
     var body: some View {
-        Group {
+        ZStack {
             if useSystem {
                 systemPlayer
             } else if let url = app.api?.mediaURL(id: currentId) {
@@ -1078,10 +1078,14 @@ struct PlayerView: View {
                         Task { await switchEpisode(ep) }
                     },
                     onPrevEpisode: {
-                        if let ep = neighborEpisode(-1) { Task { await switchEpisode(ep) } }
+                        if let ep = neighborEpisode(-1) {
+                            Task { await switchEpisode(ep) }
+                        }
                     },
                     onNextEpisode: {
-                        if let ep = neighborEpisode(1) { Task { await switchEpisode(ep) } }
+                        if let ep = neighborEpisode(1) {
+                            Task { await switchEpisode(ep) }
+                        }
                     }
                 )
             } else {
