@@ -931,6 +931,8 @@ struct PanAutoTaskListSheet: View {
     @State private var loading = false
     @State private var errorText: String?
     @State private var busyID: String?
+    @State private var replacingID: String?
+    @State private var alertText: String?
     @State private var deleteTarget: PanAutoTask?
     @State private var showDeleteConfirm = false
     @State private var editTarget: PanAutoTask?
@@ -1011,6 +1013,14 @@ struct PanAutoTaskListSheet: View {
                 }
             } message: {
                 Text("只删除定时追更任务，已经转存到网盘的文件不会被删除。")
+            }
+            .alert("替换分享链接", isPresented: Binding(
+                get: { alertText != nil },
+                set: { if !$0 { alertText = nil } }
+            )) {
+                Button("好", role: .cancel) {}
+            } message: {
+                Text(alertText ?? "")
             }
         }
     }
@@ -1234,7 +1244,39 @@ struct PanAutoTaskListSheet: View {
                     .font(.system(size: 11.5))
                     .foregroundColor(isError ? Color.palBad : Color.palMuted)
                     .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
+                Spacer(minLength: 4)
+                if isError {
+                    Button {
+                        Task { await replaceLink(t) }
+                    } label: {
+                        HStack(spacing: 4) {
+                            if replacingID == t.id {
+                                ProgressView()
+                                    .scaleEffect(0.62)
+                                    .tint(.white)
+                                Text("读取中")
+                            } else {
+                                Image(systemName: "doc.on.clipboard")
+                                    .font(.system(size: 10, weight: .semibold))
+                                Text("替换")
+                            }
+                        }
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(
+                            LinearGradient(colors: [Color.palBlue, Color.palBlueSoft],
+                                           startPoint: .leading, endPoint: .trailing),
+                            in: Capsule()
+                        )
+                        .shadow(color: Color.palBlue.opacity(0.22), radius: 5, x: 0, y: 2)
+                    }
+                    .buttonStyle(CardButtonStyle())
+                    .disabled(busyID != nil || (t.running ?? false))
+                    .accessibilityLabel("从剪贴板替换分享链接")
+                    .fixedSize()
+                }
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
@@ -1395,6 +1437,55 @@ struct PanAutoTaskListSheet: View {
         } catch {
             errorText = error.localizedDescription
         }
+        busyID = nil
+    }
+
+    private func replaceLink(_ t: PanAutoTask) async {
+        guard busyID == nil, !(t.running ?? false) else { return }
+        let raw = (UIPasteboard.general.string ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else {
+            alertText = "剪贴板里没有内容，请先复制新的百度网盘分享链接和提取码。"
+            return
+        }
+        let lower = raw.lowercased()
+        let isBaidu = lower.contains("pan.baidu.com") || lower.contains("yun.baidu.com")
+            || lower.contains("baidu.com/s/") || lower.contains("baidu.com/share/")
+        guard isBaidu else {
+            alertText = "剪贴板里没有识别到百度网盘分享链接，请复制新的分享链接后再试。"
+            return
+        }
+        guard let api = app.api else {
+            alertText = "还没有连接 NAS，请先在设置里配置服务器。"
+            return
+        }
+        busyID = t.id
+        replacingID = t.id
+        let pastedPwd = panExtractPwd(raw) ?? ""
+        do {
+            let r = try await api.panAutoSave(
+                id: t.id,
+                url: raw,
+                pwd: pastedPwd,
+                dir: panNormalizeDir(t.dir ?? "/"),
+                name: t.name ?? "",
+                interval: t.interval ?? 60,
+                enabled: true
+            )
+            if r.ok == true {
+                if let updated = r.task,
+                   let i = tasks.firstIndex(where: { $0.id == updated.id }) {
+                    tasks[i] = updated
+                }
+                onChanged()
+                await loadTasks(silent: true)
+            } else {
+                alertText = r.error ?? "替换链接失败，请检查新链接或提取码"
+            }
+        } catch {
+            alertText = error.localizedDescription
+        }
+        replacingID = nil
         busyID = nil
     }
 
