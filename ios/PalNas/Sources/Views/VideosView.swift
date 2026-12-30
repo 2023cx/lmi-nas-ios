@@ -1045,20 +1045,44 @@ struct PlayerView: View {
     @State private var useSystem = false      // 内置内核打不开，才退到系统播放器 + 服务端换壳
     @State private var resumeAt: Double = 0   // 续播位置（秒），系统播放器用
 
+    @State private var currentId: Int
+    @State private var currentTitle: String
+    @State private var episodes: [VideoCard] = []
+    @State private var seriesTitle = ""
+
+    init(id: Int, title: String) {
+        self.id = id
+        self.title = title
+        _currentId = State(initialValue: id)
+        _currentTitle = State(initialValue: title)
+    }
+
     var body: some View {
         Group {
             if useSystem {
                 systemPlayer
-            } else if let url = app.api?.mediaURL(id) {
+            } else if let url = app.api?.mediaURL(id: currentId) {
                 VLCPlayerScreen(
                     url: url,
-                    title: title,
+                    title: currentTitle,
                     onClose: { close() },
                     onFallback: { _ in
                         useSystem = true
-                        session.start(id: id, api: app.api)
+                        session.start(id: currentId, api: app.api)
                     },
-                    controller: vlc
+                    controller: vlc,
+                    episodes: episodes,
+                    currentEpisodeId: currentId,
+                    seriesTitle: seriesTitle,
+                    onSelectEpisode: { ep in
+                        Task { await switchEpisode(ep) }
+                    },
+                    onPrevEpisode: {
+                        if let ep = neighborEpisode(-1) { Task { await switchEpisode(ep) } }
+                    },
+                    onNextEpisode: {
+                        if let ep = neighborEpisode(1) { Task { await switchEpisode(ep) } }
+                    }
                 )
             } else {
                 Color.black.ignoresSafeArea()
@@ -1074,29 +1098,75 @@ struct PlayerView: View {
         }
     }
 
-    /// 打开时取上次的播放位置；之后每 10 秒上报一次进度（写进播放记录）
+    /// 打开时取上次的播放位置 + 剧集列表；之后每 10 秒上报一次进度（写进播放记录）
     private func playLoop() async {
-        if let h = try? await app.api?.playHistory(), let mine = h.first(where: { $0.id == id }) {
-            let pos = mine.position ?? 0
-            let dur = mine.duration ?? 0
-            // 看完的从头播；离结尾不到 1 分钟的也算看完
-            if mine.finished != true, pos > 30, dur > 0, dur - pos > 60 {
-                vlc.startAt = pos
-                resumeAt = pos
-            }
+        let pos = await resumeTime(for: id)
+        if pos > 0 {
+            vlc.startAt = pos
+            resumeAt = pos
         }
+        await loadEpisodeContext(initialId: id)
         while !Task.isCancelled {
             try? await Task.sleep(nanoseconds: 10_000_000_000)
             guard !Task.isCancelled else { break }
-            await report()
+            await report(id: currentId)
         }
     }
 
-    private func report() async {
+    private func resumeTime(for vid: Int) async -> Double {
+        guard let h = try? await app.api?.playHistory(),
+              let mine = h.first(where: { $0.id == vid }) else { return 0 }
+        let pos = mine.position ?? 0
+        let dur = mine.duration ?? 0
+        // 看完的从头播；离结尾不到 1 分钟的也算看完
+        if mine.finished != true, pos > 30, dur > 0, dur - pos > 60 {
+            return pos
+        }
+        return 0
+    }
+
+    /// 用当前影片的 series 查剧集详情，拿到整季的选集列表
+    private func loadEpisodeContext(initialId: Int) async {
+        guard let api = app.api else { return }
+        guard let item = try? await api.videoItem(id: initialId) else { return }
+        guard let series = item.series?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !series.isEmpty else { return }
+        await MainActor.run { seriesTitle = series }
+        guard let detail = try? await api.series(series), let list = detail.item?.episodes, !list.isEmpty else { return }
+        let sorted = list.sorted { a, b in
+            let sa = a.season ?? 1, sb = b.season ?? 1
+            if sa != sb { return sa < sb }
+            let ea = a.episode ?? Int.max, eb = b.episode ?? Int.max
+            if ea != eb { return ea < eb }
+            return a.id < b.id
+        }
+        await MainActor.run { episodes = sorted }
+    }
+
+    private func neighborEpisode(_ delta: Int) -> VideoCard? {
+        guard let i = episodes.firstIndex(where: { $0.id == currentId }) else { return nil }
+        let n = i + delta
+        guard n >= 0, n < episodes.count else { return nil }
+        return episodes[n]
+    }
+
+    @MainActor
+    private func switchEpisode(_ ep: VideoCard) async {
+        guard !useSystem, ep.id != currentId else { return }
+        await report(id: currentId)
+        let pos = await resumeTime(for: ep.id)
+        vlc.startAt = pos
+        resumeAt = pos
+        currentId = ep.id
+        let t = (ep.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        currentTitle = t.isEmpty ? seriesTitle : t
+    }
+
+    private func report(id vid: Int) async {
         guard let api = app.api else { return }
         let (cur, tot) = currentPlayback()
         guard tot > 0, cur > 3 else { return }
-        try? await api.savePlay(id: id, position: cur, duration: tot)
+        try? await api.savePlay(id: vid, position: cur, duration: tot)
     }
 
     private func currentPlayback() -> (Double, Double) {
@@ -1109,13 +1179,14 @@ struct PlayerView: View {
 
     private func close() {
         let (cur, tot) = currentPlayback()
+        let vid = currentId
         vlc.stop()
         session.stop()
         guard tot > 0, cur > 3, let api = app.api else { dismiss(); return }
         // 先把进度存到 NAS，再关播放器。首页是在播放器关闭的那一刻刷新播放记录的，
         // 顺序反了就会读到旧列表，要手动点刷新才出来。
         Task { @MainActor in
-            try? await api.savePlay(id: id, position: cur, duration: tot)
+            try? await api.savePlay(id: vid, position: cur, duration: tot)
             dismiss()
         }
     }

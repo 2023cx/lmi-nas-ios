@@ -3,9 +3,14 @@ import UIKit
 import AVFoundation
 import VLCKit
 
+struct VLCSubtitleTrack: Identifiable, Equatable {
+    let id: Int
+    let name: String
+}
+
 /// 内置播放内核：VLC 自己解封装（MKV / AVI / TS 随便）+ VideoToolbox 硬解 H.264、HEVC，
 /// 直接拉 /media/<id> 原文件，不像 AVPlayer 那样挑容器、挑 hvc1 标记，也不用服务端先换壳。
-final class VLCPlayerController: NSObject, ObservableObject {
+final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPictureMediaControlling {
     let player = VLCMediaPlayer()
 
     @Published var isPlaying = false
@@ -16,6 +21,16 @@ final class VLCPlayerController: NSObject, ObservableObject {
     @Published var buffering = true
     /// 长按加速中（松手恢复常速）
     @Published var boosted = false
+    /// 当前选中的常速倍率（1.0 / 1.25 / 1.5 / 2.0 / 0.75）
+    @Published var rate: Float = 1.0
+    /// 内嵌字幕轨道
+    @Published var subtitleTracks: [VLCSubtitleTrack] = []
+    @Published var selectedSubtitleIndex: Int?
+    /// 画中画
+    @Published var pipActive = false
+    @Published var pipAvailable = false
+    @Published var pipRequested = false
+    private var pipController: VLCPictureInPictureWindowControlling?
 
     /// VLC 在 HTTP 流上的 state 靠不住：画面明明已经在走了，状态可能一直停在
     /// opening / buffering，`.playing` 那条通知压根不来，于是缓冲圈一直转。
@@ -33,10 +48,44 @@ final class VLCPlayerController: NSObject, ObservableObject {
         player.drawable = view
     }
 
+    func attachPiP(_ pip: VLCPictureInPictureWindowControlling) {
+        pipController = pip
+        pip.stateChangeEventHandler = { [weak self] started in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.pipActive = started
+                if started {
+                    self.pipRequested = false
+                }
+            }
+        }
+        if !pipAvailable {
+            pipAvailable = true
+        }
+    }
+
+    @discardableResult
+    func startPiP() -> Bool {
+        guard let pip = pipController else { return false }
+        pipRequested = true
+        pip.startPictureInPicture()
+        return true
+    }
+
     func open(_ url: URL) {
+        stopTicker()
+        player.stop()
         failed = nil
         buffering = true
         wantPlay = true
+        isPlaying = false
+        position = 0
+        current = 0
+        total = 0
+        boosted = false
+        subtitleTracks = []
+        selectedSubtitleIndex = nil
+        startApplied = false
         lastTime = -1
         lastAdvance = Date()
         guard let media = VLCMedia(url: url) else {
@@ -49,22 +98,32 @@ final class VLCPlayerController: NSObject, ObservableObject {
         media.addOption(":http-reconnect=true")
         player.media = media
         player.delegate = self
+        player.rate = rate
         player.play()
         startTicker()
     }
 
     func toggle() {
         if player.isPlaying {
-            player.pause()
-            wantPlay = false
-            buffering = false
-            isPlaying = false
+            pause()
         } else {
-            player.play()
-            wantPlay = true
-            lastAdvance = Date()
-            isPlaying = true
+            play()
         }
+    }
+
+    func play() {
+        player.play()
+        wantPlay = true
+        lastAdvance = Date()
+        isPlaying = true
+        buffering = true
+    }
+
+    func pause() {
+        player.pause()
+        wantPlay = false
+        buffering = false
+        isPlaying = false
     }
 
     func seek(to fraction: Double) {
@@ -82,17 +141,55 @@ final class VLCPlayerController: NSObject, ObservableObject {
         seek(to: (current + seconds) / total)
     }
 
-    /// 长按加速：按住时 2 倍速，松手回到常速。VLC 的 rate 是 Float，切换时立即生效
+    /// 长按加速：按住时按当前倍速再乘 2（最高 4x），松手回到当前常速。
     func setBoost(_ on: Bool) {
         guard on != boosted else { return }
         boosted = on
-        player.rate = on ? boostRate : 1.0
+        player.rate = on ? boostRate : rate
     }
 
     /// 临时加速的倍率（播放页「长按加速」用的）
-    var boostRate: Float = 2.0
+    var boostRate: Float {
+        min(4.0, rate * 2.0)
+    }
 
-    // MARK: - 音量（播放页右侧上下滑用）
+    func setRate(_ r: Float) {
+        let v = min(4.0, max(0.25, r))
+        rate = v
+        if !boosted {
+            player.rate = v
+        }
+    }
+
+    func selectSubtitle(at index: Int?) {
+        let tracks = player.textTracks
+        if let index, index >= 0, index < tracks.count {
+            tracks[index].isSelectedExclusively = true
+            selectedSubtitleIndex = index
+        } else {
+            player.deselectAllTextTracks()
+            selectedSubtitleIndex = nil
+        }
+    }
+
+    private func refreshTextTracks() {
+        let tracks = player.textTracks
+        var options: [VLCSubtitleTrack] = []
+        var selected: Int?
+        for (i, t) in tracks.enumerated() {
+            let name = t.trackName.trimmingCharacters(in: .whitespaces)
+            let desc = (t.trackDescription ?? "").trimmingCharacters(in: .whitespaces)
+            let lang = (t.language ?? "").trimmingCharacters(in: .whitespaces)
+            let base = !name.isEmpty ? name : (!desc.isEmpty ? desc : (!lang.isEmpty ? lang : "字幕 \(i + 1)"))
+            let label = (!lang.isEmpty && base.lowercased() != lang.lowercased()) ? "\(base) (\(lang))" : base
+            options.append(VLCSubtitleTrack(id: i, name: label))
+            if t.isSelected { selected = i }
+        }
+        if options != subtitleTracks { subtitleTracks = options }
+        if selected != selectedSubtitleIndex { selectedSubtitleIndex = selected }
+    }
+
+    // MARK: - 音量（播放页右侧上下滑、音量按钮用）
 
     @Published var volume: Double = 1.0
 
@@ -106,6 +203,33 @@ final class VLCPlayerController: NSObject, ObservableObject {
     func stop() {
         stopTicker()
         player.stop()
+        if pipActive { pipController?.stopPictureInPicture() }
+    }
+
+    // MARK: - 画中画回调（系统画中画里的播放/暂停/快进）
+
+    func mediaTime() -> Int64 {
+        Int64(max(0, current) * 1000)
+    }
+
+    func mediaLength() -> Int64 {
+        Int64(max(0, total) * 1000)
+    }
+
+    func seekBy(_ offset: Int64, completion: @escaping () -> Void) {
+        if total > 0 {
+            let target = min(total, max(0, current + Double(offset) / 1000.0))
+            seek(to: target / total)
+        }
+        completion()
+    }
+
+    func isMediaSeekable() -> Bool {
+        total > 0
+    }
+
+    func isMediaPlaying() -> Bool {
+        player.isPlaying
     }
 
     // MARK: - 进度 + 缓冲判定
@@ -133,6 +257,8 @@ final class VLCPlayerController: NSObject, ObservableObject {
         if !startApplied, startAt > 1, total > 0 {
             startApplied = true
             seek(to: startAt / total)
+            refreshTextTracks()
+            pipController?.invalidatePlaybackState()
             return
         }
 
@@ -150,11 +276,14 @@ final class VLCPlayerController: NSObject, ObservableObject {
         let playing = player.isPlaying
         if playing != isPlaying { isPlaying = playing }
 
+        refreshTextTracks()
+
         switch player.state {
         case .error:
             stopTicker()
             buffering = false
             if failed == nil { failed = "播放内核打不开这条片子" }
+            pipController?.invalidatePlaybackState()
             return
         case .stopped:
             // 播完 / 被停掉：收圈，别假装还在加载
@@ -183,6 +312,8 @@ extension VLCPlayerController: VLCMediaPlayerDelegate {
             case .playing:
                 self.isPlaying = true
                 self.buffering = false
+                self.player.rate = self.boosted ? self.boostRate : self.rate
+                self.refreshTextTracks()
             case .paused:
                 self.isPlaying = false
                 self.wantPlay = false
@@ -190,6 +321,7 @@ extension VLCPlayerController: VLCMediaPlayerDelegate {
             default:
                 break
             }
+            self.pipController?.invalidatePlaybackState()
             self.tick()
         }
     }
@@ -203,8 +335,9 @@ extension VLCPlayerController: VLCMediaPlayerDelegate {
 
 /// VLC 需要一块已经挂在 window 上的 UIView 当画布。
 /// 在 makeUIView 时视图还没进层级，直接给它 drawable 有可能黑屏，所以等 didMoveToWindow 再绑。
-final class VLCVideoView: UIView {
+final class VLCVideoView: UIView, VLCDrawable, VLCPictureInPictureDrawable {
     var onAttach: ((UIView) -> Void)?
+    weak var controller: VLCPlayerController?
     private var attached = false
 
     override func didMoveToWindow() {
@@ -212,6 +345,16 @@ final class VLCVideoView: UIView {
         guard window != nil, !attached else { return }
         attached = true
         onAttach?(self)
+    }
+
+    func mediaController() -> VLCPictureInPictureMediaControlling {
+        return controller!
+    }
+
+    func pictureInPictureReady() -> ((VLCPictureInPictureWindowControlling) -> Void) {
+        return { [weak self] pip in
+            self?.controller?.attachPiP(pip)
+        }
     }
 }
 
@@ -222,8 +365,10 @@ struct VLCSurface: UIViewRepresentable {
         let v = VLCVideoView()
         v.backgroundColor = .black
         v.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        v.controller = controller
         v.onAttach = { [controller] view in
             controller.attach(view)
+            _ = view
         }
         return v
     }
@@ -231,7 +376,8 @@ struct VLCSurface: UIViewRepresentable {
     func updateUIView(_ uiView: UIView, context: Context) {}
 }
 
-/// 播放页：VLC 画面 + 一套轻量控件（单击显隐控件、双击暂停/播放、按住左右两侧 2 倍速）
+/// 播放页：VLC 画面 + 完整控件（选集 / 倍速 / 字幕 / 音量 / 画中画 / 锁屏），
+/// 手势与安卓端保持一致：单击显隐控件、双击暂停播放、长按加速、左右滑动调亮度/音量/进度。
 struct VLCPlayerScreen: View {
     let url: URL
     let title: String
@@ -240,7 +386,24 @@ struct VLCPlayerScreen: View {
 
     @ObservedObject var controller: VLCPlayerController
 
+    // 剧集信息由 PlayerView 传入；文件播放器等不传时默认空
+    var episodes: [VideoCard] = []
+    var currentEpisodeId: Int? = nil
+    var seriesTitle: String = ""
+    var onSelectEpisode: ((VideoCard) -> Void)? = nil
+    var onPrevEpisode: (() -> Void)? = nil
+    var onNextEpisode: (() -> Void)? = nil
+
+    private enum PlayerPanel: String, Identifiable {
+        case speed, subtitle, volume, episodes
+        var id: String { rawValue }
+    }
+
+    private let speedOptions: [Float] = [1.0, 1.25, 1.5, 2.0, 0.75]
+
     @State private var showControls = true
+    @State private var locked = false
+    @State private var panel: PlayerPanel?
     @State private var dragging = false
     @State private var dragValue: Double = 0
     @State private var hideTask: Task<Void, Never>?
@@ -261,13 +424,39 @@ struct VLCPlayerScreen: View {
     @State private var swipeOrigin: CGPoint = .zero
     @State private var seekTarget: Double = 0
 
-    // 顶部提示条（亮度 / 音量 / 进度）
-    @State private var hudKind: String = ""          // brightness / volume / seek
+    // 顶部提示条（亮度 / 音量 / 进度 / 文本消息）
+    @State private var hudKind: String = ""          // brightness / volume / seek / message
     @State private var hudFrac: Double = 0
     @State private var hudText: String = ""
     @State private var hudTask: Task<Void, Never>?
     @State private var brightnessTouched = false
     @State private var brightnessBefore: CGFloat = 0.5
+
+    private var currentIndex: Int? {
+        episodes.firstIndex { $0.id == currentEpisodeId }
+    }
+
+    private var canPrev: Bool {
+        guard let i = currentIndex else { return false }
+        return i > 0
+    }
+
+    private var canNext: Bool {
+        guard let i = currentIndex else { return false }
+        return i < episodes.count - 1
+    }
+
+    private var currentEpisode: VideoCard? {
+        episodes.first { $0.id == currentEpisodeId }
+    }
+
+    private var subtitleLine: String {
+        guard let ep = currentEpisode else { return "" }
+        var bits = [episodeLabel(ep)]
+        if let h = ep.h, h > 0 { bits.append("\(h)P") }
+        if episodes.count > 1 { bits.append("共 \(episodes.count) 集") }
+        return bits.joined(separator: " · ")
+    }
 
     var body: some View {
         ZStack {
@@ -311,7 +500,7 @@ struct VLCPlayerScreen: View {
                         HStack(spacing: 5) {
                             Image(systemName: "gauge.with.needle")
                                 .font(.system(size: 11, weight: .semibold))
-                            Text(String(format: "%.0f× 加速中", controller.boostRate))
+                            Text("\(rateText(controller.boostRate)) 加速中")
                                 .font(.system(size: 12, weight: .semibold))
                         }
                         .foregroundColor(.black.opacity(0.85))
@@ -327,7 +516,7 @@ struct VLCPlayerScreen: View {
                 .transition(.opacity)
             }
 
-            // 亮度 / 音量 / 调进度 的提示条
+            // 亮度 / 音量 / 调进度 / 消息 的提示条
             if !hudKind.isEmpty {
                 VStack {
                     hudCapsule.padding(.top, 96)
@@ -339,9 +528,31 @@ struct VLCPlayerScreen: View {
 
             // 常驻但淡入淡出：控件隐藏时让点击穿过去，避免占位挡住上面的手势层
             controls
-                .opacity(showControls ? 1 : 0)
-                .allowsHitTesting(showControls)
+                .opacity(showControls && !locked && !controller.pipActive ? 1 : 0)
+                .allowsHitTesting(showControls && !locked && !controller.pipActive)
                 .animation(.easeInOut(duration: 0.18), value: showControls)
+
+            // 右侧锁屏按钮：锁屏后只留这一个按钮
+            if (locked || showControls) && !controller.pipActive {
+                HStack {
+                    Spacer()
+                    Button { toggleLock() } label: {
+                        Image(systemName: locked ? "lock.fill" : "lock.open")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundColor(locked ? Color.palWarn : .white)
+                            .frame(width: 40, height: 40)
+                            .background(Circle().fill(Color.black.opacity(locked ? 0.72 : 0.42)))
+                            .overlay(Circle().stroke(Color.white.opacity(0.15), lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.trailing, 12)
+                }
+                .animation(.easeInOut(duration: 0.18), value: showControls)
+            }
+
+            if panel != nil {
+                panelOverlay
+            }
         }
         .statusBarHidden(true)
         .onAppear {
@@ -350,12 +561,32 @@ struct VLCPlayerScreen: View {
             controller.open(url)
             scheduleHide()
         }
+        .onChange(of: url) { newURL in
+            panel = nil
+            dragging = false
+            endHold()
+            if locked { locked = false }
+            controller.open(newURL)
+            withAnimation(.easeInOut(duration: 0.15)) { showControls = true }
+            scheduleHide()
+        }
+        .onChange(of: controller.pipActive) { active in
+            if active {
+                panel = nil
+                endHold()
+                withAnimation(.easeInOut(duration: 0.18)) { showControls = false }
+            } else {
+                withAnimation(.easeInOut(duration: 0.18)) { showControls = true }
+                scheduleHide()
+            }
+        }
         .onDisappear {
             keepAwake(false)
             endHold()
             tapTask?.cancel()
             flashTask?.cancel()
             hudTask?.cancel()
+            hideTask?.cancel()
             if brightnessTouched { UIScreen.main.brightness = brightnessBefore }
             controller.stop()
         }
@@ -363,7 +594,7 @@ struct VLCPlayerScreen: View {
 
     // MARK: - 手势层
 
-    /// 单击显隐控件、双击暂停/播放、按住（左右两侧同样有效）临时 2 倍速、
+    /// 单击显隐控件、双击暂停/播放、按住（左右两侧同样有效）临时加速、
     /// 左侧上下滑调亮度、右侧上下滑调音量、横向滑动调进度。
     ///
     /// 用 `DragGesture(minimumDistance: 0)` 自己判时长和方向，而不是把 Tap / LongPress 叠在一起：
@@ -375,6 +606,7 @@ struct VLCPlayerScreen: View {
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { v in
+                        guard !locked, !controller.pipActive, panel == nil else { return }
                         if pressStart == nil {
                             pressStart = Date()
                             swipeOrigin = v.startLocation
@@ -434,6 +666,11 @@ struct VLCPlayerScreen: View {
                         dragMode = .none
                         endHold()
                         pressStart = nil
+                        if locked {
+                            showMessage("屏幕已锁定 · 点右侧锁图标解锁")
+                            return
+                        }
+                        if controller.pipActive || panel != nil { return }
                         if mode == .seek {
                             if controller.total > 0 { controller.seek(to: seekTarget / controller.total) }
                             hideHud()
@@ -449,14 +686,14 @@ struct VLCPlayerScreen: View {
             )
     }
 
-    // MARK: - 顶部提示条（亮度 / 音量 / 进度）
+    // MARK: - 顶部提示条（亮度 / 音量 / 进度 / 消息）
 
     private var hudCapsule: some View {
         HStack(spacing: 10) {
             Image(systemName: hudIcon)
                 .font(.system(size: 14, weight: .semibold))
                 .frame(width: 18)
-            if hudKind == "seek" {
+            if hudKind == "seek" || hudKind == "message" {
                 Text(hudText)
                     .font(.system(size: 14.5, weight: .semibold, design: .rounded))
                     .monospacedDigit()
@@ -483,6 +720,7 @@ struct VLCPlayerScreen: View {
         switch hudKind {
         case "brightness": return "sun.max.fill"
         case "volume": return "speaker.wave.2.fill"
+        case "message": return "info.circle.fill"
         default: return "arrow.left.and.right"
         }
     }
@@ -505,14 +743,19 @@ struct VLCPlayerScreen: View {
         }
     }
 
-    /// 按住 0.5 秒 -> 2 倍速
+    private func showMessage(_ text: String) {
+        showHud("message", frac: 0, text: text)
+        hideHud(after: 1_500_000_000)
+    }
+
+    /// 按住 0.5 秒 -> 按当前倍速再乘 2 加速
     private func startHold() {
         holdTask?.cancel()
         holdTask = Task {
             try? await Task.sleep(nanoseconds: 500_000_000)
             guard !Task.isCancelled else { return }
             await MainActor.run {
-                guard pressStart != nil else { return }
+                guard pressStart != nil, !locked, panel == nil else { return }
                 pressBoosted = true
                 controller.setBoost(true)
                 UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
@@ -565,7 +808,7 @@ struct VLCPlayerScreen: View {
     // MARK: - 控件
 
     private var controls: some View {
-        VStack {
+        VStack(spacing: 0) {
             HStack(spacing: 10) {
                 Button(action: onClose) {
                     Image(systemName: "xmark")
@@ -574,10 +817,18 @@ struct VLCPlayerScreen: View {
                         .frame(width: 32, height: 32)
                         .background(Circle().fill(Color.black.opacity(0.45)))
                 }
-                Text(title)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(.white)
-                    .lineLimit(1)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundColor(.white)
+                        .lineLimit(1)
+                    if !subtitleLine.isEmpty {
+                        Text(subtitleLine)
+                            .font(.system(size: 10.5))
+                            .foregroundColor(.white.opacity(0.62))
+                            .lineLimit(1)
+                    }
+                }
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 14)
@@ -585,25 +836,68 @@ struct VLCPlayerScreen: View {
 
             Spacer()
 
-            HStack(spacing: 22) {
-                Button { controller.skip(-15); scheduleHide() } label: {
-                    Image(systemName: "gobackward.15")
-                        .font(.system(size: 22))
-                        .foregroundColor(.white)
+            VStack(spacing: 8) {
+                // 上一集 / 快退 / 播放 / 快进 / 下一集
+                HStack(spacing: 18) {
+                    if !episodes.isEmpty {
+                        transportButton("backward.end.fill", size: 20, disabled: !canPrev) {
+                            onPrevEpisode?()
+                            scheduleHide()
+                        }
+                    }
+                    Button { controller.skip(-15); scheduleHide() } label: {
+                        Image(systemName: "gobackward.15")
+                            .font(.system(size: 22))
+                            .foregroundColor(.white)
+                            .frame(width: 40, height: 40)
+                    }
+                    .buttonStyle(.plain)
+                    Button { controller.toggle(); scheduleHide() } label: {
+                        Image(systemName: controller.isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 30))
+                            .foregroundColor(.white)
+                            .frame(width: 54, height: 54)
+                    }
+                    .buttonStyle(.plain)
+                    Button { controller.skip(15); scheduleHide() } label: {
+                        Image(systemName: "goforward.15")
+                            .font(.system(size: 22))
+                            .foregroundColor(.white)
+                            .frame(width: 40, height: 40)
+                    }
+                    .buttonStyle(.plain)
+                    if !episodes.isEmpty {
+                        transportButton("forward.end.fill", size: 20, disabled: !canNext) {
+                            onNextEpisode?()
+                            scheduleHide()
+                        }
+                    }
                 }
-                Button { controller.toggle(); scheduleHide() } label: {
-                    Image(systemName: controller.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 30))
-                        .foregroundColor(.white)
-                        .frame(width: 52, height: 52)
-                }
-                Button { controller.skip(15); scheduleHide() } label: {
-                    Image(systemName: "goforward.15")
-                        .font(.system(size: 22))
-                        .foregroundColor(.white)
+
+                // 倍速 / 字幕 / 音量 / 选集 / 画中画
+                HStack(spacing: 8) {
+                    optionButton(title: rateText(controller.rate), icon: "gauge.with.needle",
+                                 active: abs(controller.rate - 1.0) > 0.001) {
+                        openPanel(.speed)
+                    }
+                    optionButton(title: "字幕", icon: "captions.bubble",
+                                 active: controller.selectedSubtitleIndex != nil) {
+                        openPanel(.subtitle)
+                    }
+                    optionButton(title: "音量", icon: "speaker.wave.2.fill", active: false) {
+                        openPanel(.volume)
+                    }
+                    if !episodes.isEmpty {
+                        optionButton(title: "选集", icon: "list.bullet", active: false) {
+                            openPanel(.episodes)
+                        }
+                    }
+                    optionButton(title: "画中画", icon: "pip.enter", active: controller.pipActive) {
+                        startPiP()
+                    }
                 }
             }
-            .padding(.bottom, 8)
+            .padding(.bottom, 6)
 
             VStack(spacing: 4) {
                 HStack(spacing: 8) {
@@ -654,6 +948,347 @@ struct VLCPlayerScreen: View {
         )
     }
 
+    private func transportButton(_ icon: String, size: CGFloat, disabled: Bool,
+                                 action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: size, weight: .medium))
+                .foregroundColor(.white.opacity(disabled ? 0.3 : 0.95))
+                .frame(width: 40, height: 40)
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+    }
+
+    private func optionButton(title: String, icon: String, active: Bool,
+                              action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.system(size: 11, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 12, weight: .medium))
+                    .lineLimit(1)
+            }
+            .foregroundColor(.white.opacity(active ? 1 : 0.9))
+            .padding(.horizontal, 11)
+            .frame(height: 32)
+            .background(Capsule().fill(active ? Color.palBlue : Color.black.opacity(0.45)))
+            .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func toggleLock() {
+        if locked {
+            locked = false
+            withAnimation(.easeInOut(duration: 0.18)) { showControls = true }
+            scheduleHide()
+        } else {
+            locked = true
+            panel = nil
+            endHold()
+            withAnimation(.easeInOut(duration: 0.18)) { showControls = false }
+            flash("lock.fill")
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        }
+    }
+
+    private func startPiP() {
+        if controller.startPiP() {
+            showMessage("正在进入画中画…")
+        } else {
+            showMessage("当前设备不支持画中画")
+        }
+        scheduleHide()
+    }
+
+    // MARK: - 弹出面板（倍速 / 字幕 / 音量 / 选集）
+
+    private func openPanel(_ p: PlayerPanel) {
+        guard !locked, !controller.pipActive else { return }
+        hideTask?.cancel()
+        endHold()
+        withAnimation(.easeOut(duration: 0.15)) { panel = p }
+    }
+
+    private func closePanel() {
+        withAnimation(.easeIn(duration: 0.15)) { panel = nil }
+        scheduleHide()
+    }
+
+    private var panelOverlay: some View {
+        ZStack {
+            Color.black.opacity(0.48)
+                .ignoresSafeArea()
+                .onTapGesture { closePanel() }
+
+            if let p = panel {
+                switch p {
+                case .episodes:
+                    HStack(spacing: 0) {
+                        Spacer(minLength: 0)
+                        episodesDrawer
+                    }
+                    .ignoresSafeArea()
+                case .speed:
+                    VStack {
+                        Spacer()
+                        speedPanel
+                    }
+                    .padding(.bottom, 12)
+                case .subtitle:
+                    VStack {
+                        Spacer()
+                        subtitlePanel
+                    }
+                    .padding(.bottom, 12)
+                case .volume:
+                    VStack {
+                        Spacer()
+                        volumePanel
+                    }
+                    .padding(.bottom, 12)
+                }
+            }
+        }
+        .transition(.opacity)
+        .zIndex(50)
+    }
+
+    private var panelCard: some View {
+        RoundedRectangle(cornerRadius: 20, style: .continuous)
+            .fill(Color(red: 0.10, green: 0.11, blue: 0.14).opacity(0.97))
+            .overlay(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .stroke(Color.white.opacity(0.08), lineWidth: 1)
+            )
+    }
+
+    private var speedPanel: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("播放倍速")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundColor(.white)
+                Spacer()
+                Text("当前 \(rateText(controller.rate))")
+                    .font(.system(size: 12))
+                    .foregroundColor(.white.opacity(0.55))
+            }
+
+            HStack(spacing: 7) {
+                ForEach(speedOptions, id: \.self) { r in
+                    let selected = abs(controller.rate - r) < 0.001
+                    Button {
+                        controller.setRate(r)
+                        closePanel()
+                        showMessage("已切换 \(rateText(r))")
+                    } label: {
+                        Text(rateText(r))
+                            .font(.system(size: 13, weight: selected ? .bold : .medium))
+                            .foregroundColor(selected ? Color(red: 0.1, green: 0.11, blue: 0.13) : .white.opacity(0.9))
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 36)
+                            .background(
+                                Capsule().fill(selected ? Color.palBlue : Color.white.opacity(0.12))
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            Text("长按画面可按当前倍速 ×2 临时加速（最高 4×），松手恢复")
+                .font(.system(size: 10.5))
+                .foregroundColor(.white.opacity(0.45))
+        }
+        .padding(16)
+        .frame(maxWidth: 560)
+        .background(panelCard)
+        .padding(.horizontal, 18)
+        .contentShape(Rectangle())
+        .onTapGesture {}
+    }
+
+    private var volumePanel: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Label("音量", systemImage: "speaker.wave.2.fill")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundColor(.white)
+                Spacer()
+                Text("\(Int((controller.volume * 100).rounded()))%")
+                    .font(.system(size: 12, weight: .medium, design: .rounded))
+                    .foregroundColor(.white.opacity(0.65))
+                    .monospacedDigit()
+            }
+            HStack(spacing: 12) {
+                Image(systemName: "speaker.fill")
+                    .font(.system(size: 12))
+                    .foregroundColor(.white.opacity(0.45))
+                Slider(
+                    value: Binding(
+                        get: { controller.volume },
+                        set: { controller.setVolume($0) }
+                    ),
+                    in: 0...1
+                )
+                .tint(Color.palBlue)
+                Image(systemName: "speaker.wave.3.fill")
+                    .font(.system(size: 13))
+                    .foregroundColor(.white.opacity(0.85))
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: 520)
+        .background(panelCard)
+        .padding(.horizontal, 18)
+        .contentShape(Rectangle())
+        .onTapGesture {}
+    }
+
+    private var subtitlePanel: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("字幕")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundColor(.white)
+                Spacer()
+                Button("关闭") { closePanel() }
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundColor(.white.opacity(0.65))
+            }
+
+            if controller.subtitleTracks.isEmpty {
+                Text("没有可选的内嵌字幕")
+                    .font(.system(size: 12.5))
+                    .foregroundColor(.white.opacity(0.55))
+                    .padding(.vertical, 10)
+            } else {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        subtitleRow(title: "关闭字幕", index: nil)
+                        ForEach(controller.subtitleTracks) { t in
+                            subtitleRow(title: t.name, index: t.id)
+                        }
+                    }
+                }
+                .frame(maxHeight: 190)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: 520)
+        .background(panelCard)
+        .padding(.horizontal, 18)
+        .contentShape(Rectangle())
+        .onTapGesture {}
+    }
+
+    private func subtitleRow(title: String, index: Int?) -> some View {
+        let selected = controller.selectedSubtitleIndex == index
+        return Button {
+            controller.selectSubtitle(at: index)
+            closePanel()
+            showMessage(index == nil ? "字幕已关闭" : "已切换字幕")
+        } label: {
+            HStack(spacing: 10) {
+                Text(title)
+                    .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                    .foregroundColor(.white.opacity(selected ? 1 : 0.82))
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundColor(Color.palBlue)
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 38)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(selected ? Color.palBlue.opacity(0.16) : Color.clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var episodesDrawer: some View {
+        let width = min(360, max(280, UIScreen.main.bounds.width * 0.44))
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("选集")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundColor(.white)
+                    if !seriesTitle.isEmpty {
+                        Text(seriesTitle)
+                            .font(.system(size: 11.5))
+                            .foregroundColor(.white.opacity(0.55))
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 8)
+                Button("关闭") { closePanel() }
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(.white.opacity(0.7))
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 54)
+            .padding(.bottom, 12)
+
+            Divider().overlay(Color.white.opacity(0.1))
+
+            ScrollViewReader { proxy in
+                ScrollView(showsIndicators: false) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 74), spacing: 8)], spacing: 8) {
+                        ForEach(episodes) { ep in
+                            let active = ep.id == currentEpisodeId
+                            Button {
+                                if !active {
+                                    onSelectEpisode?(ep)
+                                }
+                                closePanel()
+                            } label: {
+                                Text(episodeLabel(ep))
+                                    .font(.system(size: 12.5, weight: active ? .semibold : .medium))
+                                    .foregroundColor(active ? Color.palBlue : .white.opacity(0.9))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: 38)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .fill(active ? Color.palBlue.opacity(0.18) : Color.white.opacity(0.08))
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .stroke(active ? Color.palBlue.opacity(0.55) : Color.clear, lineWidth: 1)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                            .id(ep.id)
+                        }
+                    }
+                    .padding(14)
+                }
+                .onAppear {
+                    if let id = currentEpisodeId {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                            proxy.scrollTo(id, anchor: .center)
+                        }
+                    }
+                }
+            }
+        }
+        .frame(width: width)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(Color(red: 0.09, green: 0.10, blue: 0.13).opacity(0.98).ignoresSafeArea())
+        .contentShape(Rectangle())
+        .onTapGesture {}
+    }
+
     private func failedPanel(_ text: String) -> some View {
         VStack(spacing: 12) {
             Image(systemName: "exclamationmark.triangle.fill")
@@ -684,6 +1319,7 @@ struct VLCPlayerScreen: View {
     // MARK: - 小工具
 
     private func toggleControls() {
+        guard !locked, panel == nil else { return }
         withAnimation(.easeInOut(duration: 0.18)) { showControls.toggle() }
         if showControls { scheduleHide() }
     }
@@ -693,7 +1329,7 @@ struct VLCPlayerScreen: View {
         hideTask = Task {
             try? await Task.sleep(nanoseconds: 4_500_000_000)
             if Task.isCancelled { return }
-            if controller.isPlaying && !dragging {
+            if controller.isPlaying && !dragging && panel == nil && !locked && !controller.pipActive {
                 withAnimation(.easeInOut(duration: 0.2)) { showControls = false }
             }
         }
@@ -716,5 +1352,22 @@ struct VLCPlayerScreen: View {
         let h = s / 3600, m = (s % 3600) / 60, sec = s % 60
         return h > 0 ? String(format: "%d:%02d:%02d", h, m, sec)
                      : String(format: "%d:%02d", m, sec)
+    }
+
+    private func rateText(_ r: Float) -> String {
+        var s = String(format: "%.2f", r)
+        while s.hasSuffix("0") { s.removeLast() }
+        if s.hasSuffix(".") { s += "0" }
+        return s + "×"
+    }
+
+    private func episodeLabel(_ e: VideoCard) -> String {
+        let season = e.season ?? 1
+        let number = e.episode ?? 0
+        if number <= 0 {
+            let t = (e.title ?? "").trimmingCharacters(in: .whitespaces)
+            return t.isEmpty ? "第 \(e.id) 集" : t
+        }
+        return season > 1 ? "第\(season)季 第\(number)集" : "第 \(number) 集"
     }
 }

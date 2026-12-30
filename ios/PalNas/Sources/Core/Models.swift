@@ -414,6 +414,7 @@ struct SeriesDetail: Decodable {
     struct Item: Decodable {
         var id: Int?
         var title: String?
+        var series: String?
         var year: Int?
         var poster: String?
         var backdrop: String?
