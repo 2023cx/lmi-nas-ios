@@ -1061,7 +1061,7 @@ struct PlayerView: View {
         ZStack {
             if useSystem {
                 systemPlayer
-            } else if let url = app.api?.mediaURL(id: currentId) {
+            } else if let url = app.api?.mediaURL(currentId) {
                 VLCPlayerScreen(
                     url: url,
                     title: currentTitle,
