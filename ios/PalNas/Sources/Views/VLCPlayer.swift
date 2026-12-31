@@ -93,10 +93,14 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPicture
             buffering = false
             return
         }
-        // 局域网直连：缓存压小一点，起播快；开重连应对 Wi-Fi 抖动
+        // 走 NAS/百度网盘转发会有轻微抖动：缓存给足一点；VLC 4 网播默认自动选主时钟，
+        // 长时间播放时输入时钟/硬解波动可能让音画越漂越远，固定让音频时钟做主时钟并保持默认同步
         if !url.isFileURL {
-            media.addOption(":network-caching=1200")
+            media.addOption(":network-caching=3000")
             media.addOption(":http-reconnect=true")
+            media.addOption(":clock-master=audio")
+            media.addOption(":clock-jitter=5000")
+            media.addOption(":clock-synchro=-1")
         }
         player.media = media
         player.delegate = self
