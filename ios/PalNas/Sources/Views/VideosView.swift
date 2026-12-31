@@ -936,23 +936,47 @@ final class PlaySession: ObservableObject {
     private var bag: AnyCancellable?
     private var api: PalAPI?
     private var mediaId = 0
+    private var directURL: URL?
 
-    func start(id: Int, api: PalAPI?) {
-        guard let api else { return }
+    /// directURL 非空时直接用 AVPlayer 播这个地址（通常是本机缓存代理或直链），
+    /// 不再问服务端要不要换壳；MP4 这类 AVPlayer 原生能吃的片源走这条路，时间戳由系统内核处理，避免 VLC 长片漂移。
+    func start(id: Int, api: PalAPI?, directURL: URL? = nil) {
         self.api = api
         mediaId = id
+        self.directURL = directURL
         stage = .probing
         progress = 0
-        note = "正在检查片源…"
+        note = "正在准备播放…"
         errorText = ""
         player?.pause()
         player = nil
         job?.cancel()
+        bag = nil
+        if let directURL {
+            startDirect(url: directURL)
+            return
+        }
+        guard api != nil else { return }
         job = Task { [weak self] in await self?.prepare(force: nil) }
+    }
+
+    private func startDirect(url: URL) {
+        let item = AVPlayerItem(url: url)
+        item.preferredForwardBufferDuration = 4
+        let p = AVPlayer(playerItem: item)
+        p.automaticallyWaitsToMinimizeStalling = true
+        player = p
+        stage = .playing
+        progress = 1
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+        try? AVAudioSession.sharedInstance().setActive(true)
+        p.play()
+        watch(item)
     }
 
     /// 换壳后仍解不出来的兜底：让服务端转一份 1080p 的
     func retryAsCompat() {
+        directURL = nil
         job?.cancel()
         stage = .probing
         progress = 0
@@ -967,11 +991,16 @@ final class PlaySession: ObservableObject {
         bag = nil
         player?.pause()
         player = nil
+        stage = .probing
         try? AVAudioSession.sharedInstance()
             .setActive(false, options: .notifyOthersOnDeactivation)
     }
 
     private func prepare(force: String?) async {
+        if force == nil, let directURL {
+            startDirect(url: directURL)
+            return
+        }
         guard let api else { return }
         var info: PlayInfo
         do {
@@ -1050,7 +1079,10 @@ struct PlayerView: View {
 
     @StateObject private var vlc = VLCPlayerController()
     @StateObject private var session = PlaySession()
-    @State private var useSystem = false      // 内置内核打不开，才退到系统播放器 + 服务端换壳
+    @State private var useSystem = false      // MP4 优先系统 AVPlayer；MKV 等仍走 VLC
+    @State private var engineDecided = false  // 先看清片源容器再决定内核，避免 VLC 先开一下又切走
+    @State private var systemStartedFor: Int? = nil
+    @State private var systemDirect = false   // 当前系统播放器是直连 AVPlayer，还是 VLC 失败后的服务端兜底
     @State private var resumeAt: Double = 0   // 续播位置（秒），系统播放器用
 
     @State private var currentId: Int
@@ -1069,7 +1101,9 @@ struct PlayerView: View {
 
     var body: some View {
         ZStack {
-            if useSystem {
+            if !engineDecided {
+                Color.black.ignoresSafeArea()
+            } else if useSystem {
                 systemPlayer
             } else if let url = playbackURL {
                 VLCPlayerScreen(
@@ -1079,6 +1113,8 @@ struct PlayerView: View {
                     onFallback: { _ in
                         // 内置内核连本机代理流都打不开时，删掉这条缓存，下次重新来；当前先走服务端兜底
                         VideoCacheManager.shared.invalidate(currentId)
+                        systemDirect = false
+                        systemStartedFor = currentId
                         useSystem = true
                         session.start(id: currentId, api: app.api)
                     },
@@ -1107,11 +1143,23 @@ struct PlayerView: View {
         .statusBarHidden(true)
         .task { await playLoop() }
         .task(id: currentId) { await preparePlaybackURL() }
+        .onChange(of: playbackURL) { _ in
+            startSystemIfNeeded()
+        }
         .onChange(of: session.stage) { st in
-            // 兜底的系统播放器：就绪后跳到上次的位置
-            guard st == .playing, resumeAt > 1 else { return }
-            session.player?.seek(to: CMTime(seconds: resumeAt, preferredTimescale: 600))
-            resumeAt = 0
+            if st == .playing {
+                // 系统播放器就绪后跳到上次的位置
+                if resumeAt > 1 {
+                    session.player?.seek(to: CMTime(seconds: resumeAt, preferredTimescale: 600))
+                    resumeAt = 0
+                }
+            } else if st == .failed, useSystem, systemDirect {
+                // 系统 AVPlayer 直接吃不下这条 MP4，退回内置 VLC
+                useSystem = false
+                systemStartedFor = nil
+                systemDirect = false
+                session.stop()
+            }
         }
     }
 
@@ -1123,6 +1171,28 @@ struct PlayerView: View {
             return
         }
         playbackURL = await VideoCacheManager.shared.playbackURL(for: currentId, remote: remote)
+        startSystemIfNeeded()
+    }
+
+    /// AVPlayer 对 MP4/MOV 这类标准容器支持最好，并且严格按 PTS 时间戳调度画面；
+    /// 实测 4K 长片在 VLCKit 上约 10 分钟会漂 6 秒，所以 MP4 默认交给系统内核。
+    private static func prefersSystem(_ ep: VideoCard) -> Bool {
+        let path = (ep.path ?? "").lowercased()
+        let ext = (path as NSString).pathExtension
+        guard ["mp4", "m4v", "mov"].contains(ext) else { return false }
+        let v = (ep.vcodec ?? "").lowercased()
+        if !v.isEmpty && !["h264", "hevc", "avc1"].contains(v) { return false }
+        let a = (ep.acodec ?? "").lowercased()
+        if !a.isEmpty && !["aac", "ac3", "eac3", "alac", "mp3", "opus"].contains(a) { return false }
+        return true
+    }
+
+    @MainActor
+    private func startSystemIfNeeded() {
+        guard useSystem, systemStartedFor != currentId, let url = playbackURL else { return }
+        systemStartedFor = currentId
+        systemDirect = true
+        session.start(id: currentId, api: app.api, directURL: url)
     }
 
     /// 打开时取上次的播放位置 + 剧集列表；之后每 10 秒上报一次进度（写进播放记录）
@@ -1133,6 +1203,7 @@ struct PlayerView: View {
             resumeAt = pos
         }
         await loadEpisodeContext(initialId: id)
+        await MainActor.run { engineDecided = true }
         while !Task.isCancelled {
             try? await Task.sleep(nanoseconds: 10_000_000_000)
             guard !Task.isCancelled else { break }
@@ -1156,6 +1227,12 @@ struct PlayerView: View {
     private func loadEpisodeContext(initialId: Int) async {
         guard let api = app.api else { return }
         guard let item = try? await api.videoItem(id: initialId) else { return }
+        let wantSystem = Self.prefersSystem(item)
+        await MainActor.run {
+            useSystem = wantSystem
+            systemStartedFor = nil
+            startSystemIfNeeded()
+        }
         guard let series = item.series?.trimmingCharacters(in: .whitespacesAndNewlines),
               !series.isEmpty else { return }
         await MainActor.run { seriesTitle = series }
@@ -1179,10 +1256,15 @@ struct PlayerView: View {
 
     @MainActor
     private func switchEpisode(_ ep: VideoCard) async {
-        guard !useSystem, ep.id != currentId else { return }
+        guard ep.id != currentId else { return }
         await report(id: currentId)
         let pos = await resumeTime(for: ep.id)
+        vlc.stop()
+        session.stop()
         playbackURL = nil        // 先卸掉旧画面，等新一集的缓存/直链地址算好再开
+        useSystem = Self.prefersSystem(ep)
+        systemStartedFor = nil
+        systemDirect = false
         currentId = ep.id
         vlc.startAt = pos
         resumeAt = pos
@@ -1227,25 +1309,43 @@ struct PlayerView: View {
             content
 
             VStack {
-                HStack {
+                HStack(spacing: 8) {
+                    if let prev = neighborEpisode(-1) {
+                        Button {
+                            Task { await switchEpisode(prev) }
+                        } label: {
+                            systemPill("上一集")
+                        }
+                    }
+                    if let next = neighborEpisode(1) {
+                        Button {
+                            Task { await switchEpisode(next) }
+                        } label: {
+                            systemPill("下一集")
+                        }
+                    }
                     Spacer()
                     Button {
                         close()
                     } label: {
-                        Text("关闭")
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
-                            .background(Capsule().fill(Color.black.opacity(0.45)))
+                        systemPill("关闭")
                     }
                 }
                 Spacer()
             }
-            .padding(.trailing, 14)
+            .padding(.horizontal, 14)
             .padding(.top, 10)
         }
         .onDisappear { session.stop() }
+    }
+
+    private func systemPill(_ s: String) -> some View {
+        Text(s)
+            .font(.system(size: 12.5, weight: .medium))
+            .foregroundColor(.white)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(Capsule().fill(Color.black.opacity(0.45)))
     }
 
     @ViewBuilder
