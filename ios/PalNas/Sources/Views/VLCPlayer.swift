@@ -123,14 +123,15 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPicture
             return
         }
         // 走 NAS/百度网盘转发会有轻微抖动：缓存给足一点。
-        // 时钟不能再用 audio 主控：VLC 4 音频主时钟模式下长按倍速会动态改音频输出速率，
-        // 主时钟一旦被延迟/重采样就会带着整条时间线漂移，表现就是倍速时音画不同步。
-        // 改为 input（PCR 输入时钟），音视频都向片源自带时间戳对齐（服务端已修复 stts 空洞），
-        // 倍速、长按加速和松手回落时由 VLC 3 同款机制各自追赶输入时钟。
+        // 时钟选 monotonic（系统单调时钟）：
+        // - audio 主时钟在 VLC 4 长按动态改倍速时会跟着音频重采样漂移，导致倍速时音画不同步；
+        // - input 主时钟依赖 demux 的 PCR 更新，网络流是一段一段读进来的，VLC 会不断暂停音频去追 PCR，
+        //   表现就是倍速时声音断断续续；
+        // - monotonic 是平滑的系统时钟，音视频都跟随它，倍速变化时音频连续重采样、视频跟随，不会漂也不会断。
         if !url.isFileURL {
             media.addOption(":network-caching=3000")
             media.addOption(":http-reconnect=true")
-            media.addOption(":clock-master=input")
+            media.addOption(":clock-master=monotonic")
         }
         if let v = drawableView { player.drawable = v }
         player.media = media
