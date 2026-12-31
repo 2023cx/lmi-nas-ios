@@ -1048,11 +1048,12 @@ struct PlayerView: View {
     let id: Int
     let title: String
 
-    @StateObject private var vlc = VLCPlayerController()
+    @State private var vlc = VLCPlayerController()
     @StateObject private var session = PlaySession()
     @State private var useSystem = false      // 内置内核打不开，才退到系统播放器 + 服务端换壳
     @State private var resumeAt: Double = 0   // 续播位置（秒），系统播放器用
     @State private var switchingTo: Int? = nil   // 正在切换的集 id，挡住切集过程中的重复点击
+    @State private var closed = false
 
     @State private var currentId: Int
     @State private var currentTitle: String
@@ -1101,6 +1102,7 @@ struct PlayerView: View {
                         }
                     }
                 )
+                .id(currentId)   // 每集用全新的 VLC 控制器和画布，等价于退出播放器重新进入
             } else {
                 Color.black.ignoresSafeArea()
             }
@@ -1178,8 +1180,9 @@ struct PlayerView: View {
         return episodes[n]
     }
 
-    /// 播放页内切集：不卸载播放页（避免 VLC 画布重建后黑屏），也不再等上报进度接口；
-    /// 点击后立刻暂停旧画面并出缓冲圈，拿到新地址后只改 url 让 VLC 原地换片。
+    /// 播放页内切集：点击后立刻暂停旧画面并出缓冲圈，不再等待进度上报接口；
+    /// 拿到新地址后新建一套 VLC 控制器和画布（配合 .id(currentId)），
+    /// 等价于退出播放器重新选集进入，避免复用旧播放器残留的 error / 画布状态。
     @MainActor
     private func requestSwitch(_ ep: VideoCard) {
         guard !useSystem, ep.id != currentId, switchingTo == nil else { return }
@@ -1193,16 +1196,20 @@ struct PlayerView: View {
         }
         let t = (ep.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         currentTitle = t.isEmpty ? seriesTitle : t
-        vlc.prepareForSwitch()
+        let oldVlc = vlc
+        oldVlc.prepareForSwitch()
         Task { @MainActor in
             let newURL = await VideoCacheManager.shared.playbackURL(for: ep.id, remote: remote)
             let pos = await resumeTime(for: ep.id)
             switchingTo = nil
-            guard !useSystem, currentId == oldId, ep.id != currentId else { return }
-            vlc.startAt = pos
+            guard !closed, !useSystem, currentId == oldId, ep.id != currentId else { return }
+            oldVlc.stop()
+            let fresh = VLCPlayerController()
+            fresh.startAt = pos
+            vlc = fresh
             resumeAt = pos
             currentId = ep.id
-            playbackURL = newURL   // VLCPlayerScreen 保持挂载，onChange(of: url) 里 controller.open(newURL)
+            playbackURL = newURL   // 连同 .id(currentId) 一起换新控制器与画布，避免复用旧播放器残留 error/画布状态
         }
     }
 
@@ -1222,6 +1229,7 @@ struct PlayerView: View {
     }
 
     private func close() {
+        closed = true
         let (cur, tot) = currentPlayback()
         let vid = currentId
         vlc.stop()

@@ -43,8 +43,13 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPicture
     private var lastTime: Double = -1
     private var lastAdvance = Date()
     private var wantPlay = false
-    /// VLC 的 drawable 是弱引用；切集复用同一个播放器时如果旧画布被释放或 vout 重建没拿到画布，
-    /// 就会出现“有声音、黑屏、转圈”。这里保留当前画布并在每次 open 时重新绑定。
+    /// 当前播放地址与自动重试状态：网络抖动时 VLC 会直接进入 error 并报“打不开”，
+    /// 这里先原地从当前进度自动重开 2 次，连续失败才把错误页亮出来。
+    private var currentURL: URL?
+    private var retryCount = 0
+    private var retrying = false
+    /// VLC 的 drawable 是弱引用；切集时每次新建 controller 与画布，
+    /// 这里仍保留当前画布并在每次 open 时重新绑定，覆盖首次进入画布晚于 onAppear 的情况。
     private weak var drawableView: UIView?
 
     func attach(_ view: UIView) {
@@ -87,9 +92,18 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPicture
     }
 
     func open(_ url: URL) {
+        retryCount = 0
+        retrying = false
+        start(url, at: startAt)
+    }
+
+    private func start(_ url: URL, at seekTime: Double) {
         stopTicker()
         wantPlay = false
         player.stop()
+        currentURL = url
+        startAt = seekTime
+        retrying = false
         failed = nil
         buffering = true
         wantPlay = true
@@ -275,6 +289,29 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPicture
         ticker = nil
     }
 
+    private func handlePlaybackError() {
+        if retrying { return }
+        if wantPlay, let url = currentURL, retryCount < 2 {
+            retrying = true
+            retryCount += 1
+            let resume = max(current, lastTime, 0)
+            stopTicker()
+            buffering = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                guard let self, self.wantPlay else {
+                    self?.retrying = false
+                    return
+                }
+                self.start(url, at: resume)
+            }
+            return
+        }
+        stopTicker()
+        buffering = false
+        if failed == nil { failed = "播放内核打不开这条片子" }
+        pipController?.invalidatePlaybackState()
+    }
+
     private func tick() {
         let c = Double(player.time.intValue) / 1000.0
         let len = player.media?.length.intValue ?? 0
@@ -307,10 +344,7 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPicture
 
         switch player.state {
         case .error:
-            stopTicker()
-            buffering = false
-            if failed == nil { failed = "播放内核打不开这条片子" }
-            pipController?.invalidatePlaybackState()
+            handlePlaybackError()
             return
         case .stopped:
             // 播完 / 被停掉：收圈，别假装还在加载
@@ -333,8 +367,7 @@ extension VLCPlayerController: VLCMediaPlayerDelegate {
             guard let self else { return }
             switch state {
             case .error:
-                self.failed = "播放内核打不开这条片子"
-                self.buffering = false
+                self.handlePlaybackError()
             case .playing:
                 self.isPlaying = true
                 self.buffering = false
