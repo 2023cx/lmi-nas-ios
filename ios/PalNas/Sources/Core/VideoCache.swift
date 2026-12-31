@@ -355,7 +355,10 @@ final class VideoCacheManager: ObservableObject {
 
     private init() {
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        let dir = caches.appendingPathComponent("video-cache", isDirectory: true)
+        let oldDir = caches.appendingPathComponent("video-cache", isDirectory: true)
+        let dir = caches.appendingPathComponent("video-cache-v2", isDirectory: true)
+        // 服务端虚拟修复了片源 moov 时间戳（文件大小不变），旧缓存里仍是旧 moov，升级后换新缓存目录
+        try? FileManager.default.removeItem(at: oldDir)
         store = VideoCacheStore(dir: dir)
         proxy = LocalVideoProxy(store: store)
         totalBytes = store.totalCachedBytes
