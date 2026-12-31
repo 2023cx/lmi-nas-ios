@@ -37,7 +37,11 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPicture
     /// 所以这里不认 state，只认「播放时间戳有没有往前推」。
     /// 续播：媒体长度一出来就跳到这里（秒）。只跳一次。
     var startAt: Double = 0
-    private var startApplied = false
+    /// 待执行的跳转目标（秒）。VLC 4 的 :start-time 会让播放时间从 0 重新计，
+    /// 导致进度条归零、松手回常速时按 0 秒重播；这里改为显式 seek 并等内核时间落到目标附近再接管进度。
+    private var pendingSeekTarget: Double?
+    private var seekIssuedAt: Date?
+    private var seekAttempts = 0
 
     private var ticker: Timer?
     private var lastTime: Double = -1
@@ -97,7 +101,7 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPicture
         start(url, at: startAt)
     }
 
-    private func start(_ url: URL, at seekTime: Double, viaOption: Bool = false) {
+    private func start(_ url: URL, at seekTime: Double, preserveProgress: Bool = false) {
         stopTicker()
         wantPlay = false
         player.stop()
@@ -108,12 +112,18 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPicture
         buffering = true
         wantPlay = true
         isPlaying = false
-        position = 0
+        if !preserveProgress { total = 0 }
         current = seekTime > 1 ? seekTime : 0
-        total = 0
+        if preserveProgress, total > 0 {
+            position = min(1, max(0, seekTime / total))
+        } else if !preserveProgress {
+            position = 0
+        }
         subtitleTracks = []
         selectedSubtitleIndex = nil
-        startApplied = viaOption && seekTime > 1
+        pendingSeekTarget = seekTime > 1 ? seekTime : nil
+        seekIssuedAt = nil
+        seekAttempts = 0
         lastTime = -1
         lastAdvance = Date()
         guard let media = VLCMedia(url: url) else {
@@ -128,9 +138,6 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPicture
             media.addOption(":network-caching=3000")
             media.addOption(":http-reconnect=true")
             media.addOption(":clock-master=audio")
-            if viaOption, seekTime > 1 {
-                media.addOption(String(format: ":start-time=%.3f", seekTime))
-            }
         }
         if let v = drawableView { player.drawable = v }
         player.media = media
@@ -170,6 +177,8 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPicture
 
     func seek(to fraction: Double) {
         let f = max(0, min(1, fraction))
+        pendingSeekTarget = nil
+        seekIssuedAt = nil
         player.position = f
         position = f
         current = total * f
@@ -187,11 +196,14 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPicture
     /// 而是把旧管线停掉、新建一个 VLCMediaPlayer，并按目标倍速从头播放当前进度。
     private func rebuildPipelineForRate() {
         let effective = boosted ? boostRate : rate
-        guard let url = currentURL, wantPlay, player.isPlaying else {
+        guard let url = currentURL, wantPlay else {
             player.rate = effective
             return
         }
-        let pos = max(current, lastTime, 0)
+        var pos = max(current, lastTime, 0)
+        if pendingSeekTarget != nil { pos = max(pos, startAt) }
+        if total > 0 { pos = min(pos, max(0, total - 0.5)) }
+        pos = max(0, pos)
         stopTicker()
         wantPlay = false
         retrying = false
@@ -202,7 +214,7 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPicture
         player = fresh
         if let v = drawableView { fresh.drawable = v }
         fresh.delegate = self
-        start(url, at: pos, viaOption: true)
+        start(url, at: pos, preserveProgress: true)
     }
 
     /// 长按加速：按住时按当前倍速再乘 2（最高 4x），松手回到当前常速。
@@ -267,6 +279,8 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPicture
 
     func stop() {
         stopTicker()
+        pendingSeekTarget = nil
+        seekIssuedAt = nil
         player.stop()
         if pipActive { pipController?.stopPictureInPicture() }
     }
@@ -341,25 +355,49 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPicture
         let len = player.media?.length.intValue ?? 0
         if len > 0 { total = Double(len) / 1000.0 }
 
-        // 续播：等长度已知后跳到上次的位置（只跳一次；startAt 为 0 时什么都不做）
-        if !startApplied, startAt > 1, total > 0 {
-            startApplied = true
-            seek(to: startAt / total)
-            refreshTextTracks()
-            pipController?.invalidatePlaybackState()
-            return
+        var applyTime = true
+        // 续播 / 倍速重建：等媒体长度出来后显式跳一次，并等播放时间落到目标附近再接管进度，
+        // 避免新管线刚起步的 0 秒把进度条和 current 冲掉。
+        if let target = pendingSeekTarget {
+            applyTime = false
+            current = max(0, min(target, total > 0 ? total : target))
+            if total > 0 { position = min(1, max(0, target / total)) }
+            if total > 0 {
+                if seekIssuedAt == nil {
+                    let f = min(1, max(0, target / total))
+                    player.position = f
+                    position = f
+                    current = target
+                    seekIssuedAt = Date()
+                    lastTime = -1
+                    lastAdvance = Date()
+                } else if abs(c - target) <= 4.0 || c >= target - 4.0 {
+                    pendingSeekTarget = nil
+                    seekIssuedAt = nil
+                    applyTime = true
+                    lastTime = -1
+                    lastAdvance = Date()
+                    refreshTextTracks()
+                    pipController?.invalidatePlaybackState()
+                } else if Date().timeIntervalSince(seekIssuedAt ?? Date()) > 5.0, seekAttempts < 2 {
+                    seekAttempts += 1
+                    seekIssuedAt = nil
+                }
+            }
         }
 
-        // 时间往前走了 = 真在播，不管 VLC 报什么状态都把圈收掉
-        let moved = lastTime < 0 ? c > 0 : c > lastTime + 0.05
-        if moved {
-            lastTime = c
-            lastAdvance = Date()
-            if buffering { buffering = false }
-        }
+        if applyTime {
+            // 时间往前走了 = 真在播，不管 VLC 报什么状态都把圈收掉
+            let moved = lastTime < 0 ? c > 0 : c > lastTime + 0.05
+            if moved {
+                lastTime = c
+                lastAdvance = Date()
+                if buffering { buffering = false }
+            }
 
-        current = max(0, c)
-        if total > 0 { position = min(1, max(0, current / total)) }
+            current = max(0, c)
+            if total > 0 { position = min(1, max(0, current / total)) }
+        }
 
         let playing = player.isPlaying
         if playing != isPlaying { isPlaying = playing }
