@@ -1177,12 +1177,16 @@ struct PlayerView: View {
     /// AVPlayer 对 MP4/MOV 这类标准容器支持最好，并且严格按 PTS 时间戳调度画面；
     /// 实测 4K 长片在 VLCKit 上约 10 分钟会漂 6 秒，所以 MP4 默认交给系统内核。
     private static func prefersSystem(_ ep: VideoCard) -> Bool {
-        let path = (ep.path ?? "").lowercased()
+        prefersSystem(path: ep.path, vcodec: ep.vcodec, acodec: ep.acodec)
+    }
+
+    private static func prefersSystem(path rawPath: String?, vcodec: String?, acodec: String?) -> Bool {
+        let path = (rawPath ?? "").lowercased()
         let ext = (path as NSString).pathExtension
         guard ["mp4", "m4v", "mov"].contains(ext) else { return false }
-        let v = (ep.vcodec ?? "").lowercased()
+        let v = (vcodec ?? "").lowercased()
         if !v.isEmpty && !["h264", "hevc", "avc1"].contains(v) { return false }
-        let a = (ep.acodec ?? "").lowercased()
+        let a = (acodec ?? "").lowercased()
         if !a.isEmpty && !["aac", "ac3", "eac3", "alac", "mp3", "opus"].contains(a) { return false }
         return true
     }
@@ -1227,7 +1231,7 @@ struct PlayerView: View {
     private func loadEpisodeContext(initialId: Int) async {
         guard let api = app.api else { return }
         guard let item = try? await api.videoItem(id: initialId) else { return }
-        let wantSystem = Self.prefersSystem(item)
+        let wantSystem = Self.prefersSystem(path: item.path, vcodec: item.vcodec, acodec: item.acodec)
         await MainActor.run {
             useSystem = wantSystem
             systemStartedFor = nil
