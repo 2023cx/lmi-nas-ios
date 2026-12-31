@@ -8,6 +8,22 @@ struct VLCSubtitleTrack: Identifiable, Equatable {
     let name: String
 }
 
+/// 播放器控制按钮：按下时给缩放/透明度反馈，并把按下状态回传出去暂停自动隐藏。
+private struct PlayerPressStyle: ButtonStyle {
+    var onPressChange: (Bool) -> Void = { _ in }
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .contentShape(Rectangle())
+            .opacity(configuration.isPressed ? 0.55 : 1.0)
+            .scaleEffect(configuration.isPressed ? 0.92 : 1.0)
+            .animation(.easeOut(duration: 0.08), value: configuration.isPressed)
+            .onChange(of: configuration.isPressed) { pressed in
+                onPressChange(pressed)
+            }
+    }
+}
+
 /// 内置播放内核：VLC 自己解封装（MKV / AVI / TS 随便）+ VideoToolbox 硬解 H.264、HEVC，
 /// 直接拉 /media/<id> 原文件，不像 AVPlayer 那样挑容器、挑 hvc1 标记，也不用服务端先换壳。
 final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPictureMediaControlling {
@@ -1016,6 +1032,14 @@ struct VLCPlayerScreen: View {
                             return
                         }
                         guard !wasBoosted, held < 0.45 else { return }
+                        // 控件隐藏时第一次点击直接立即唤起控件，不再等 0.28 秒防双击，也避免被当成双击去暂停。
+                        if !showControls {
+                            lastTap = nil
+                            tapTask?.cancel()
+                            withAnimation(.easeInOut(duration: 0.18)) { showControls = true }
+                            scheduleHide()
+                            return
+                        }
                         handleTap()
                     }
             )
@@ -1209,36 +1233,45 @@ struct VLCPlayerScreen: View {
                     }
                     .padding(.horizontal, 16)
 
-                    HStack(spacing: 14) {
+                    HStack(spacing: 6) {
                         if !episodes.isEmpty {
-                            transportButton("backward.end.fill", size: 18, disabled: !canPrev) {
+                            transportButton("backward.end.fill", size: 20, disabled: !canPrev) {
                                 onPrevEpisode?()
                                 scheduleHide()
                             }
                         }
                         Button { controller.skip(-15); scheduleHide() } label: {
                             Image(systemName: "gobackward.15")
-                                .font(.system(size: 21))
+                                .font(.system(size: 22))
                                 .foregroundColor(.white)
-                                .frame(width: 38, height: 40)
+                                .frame(width: 50, height: 52)
+                                .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PlayerPressStyle { pressed in
+                            if pressed { holdHide() } else { releaseHide() }
+                        })
                         Button { controller.toggle(); scheduleHide() } label: {
                             Image(systemName: controller.isPlaying ? "pause.fill" : "play.fill")
                                 .font(.system(size: 30))
                                 .foregroundColor(.white)
-                                .frame(width: 50, height: 54)
+                                .frame(width: 60, height: 60)
+                                .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PlayerPressStyle { pressed in
+                            if pressed { holdHide() } else { releaseHide() }
+                        })
                         Button { controller.skip(15); scheduleHide() } label: {
                             Image(systemName: "goforward.15")
-                                .font(.system(size: 21))
+                                .font(.system(size: 22))
                                 .foregroundColor(.white)
-                                .frame(width: 38, height: 40)
+                                .frame(width: 50, height: 52)
+                                .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PlayerPressStyle { pressed in
+                            if pressed { holdHide() } else { releaseHide() }
+                        })
                         if !episodes.isEmpty {
-                            transportButton("forward.end.fill", size: 18, disabled: !canNext) {
+                            transportButton("forward.end.fill", size: 20, disabled: !canNext) {
                                 onNextEpisode?()
                                 scheduleHide()
                             }
@@ -1303,9 +1336,13 @@ struct VLCPlayerScreen: View {
             Image(systemName: icon)
                 .font(.system(size: size, weight: .medium))
                 .foregroundColor(.white.opacity(disabled ? 0.3 : 0.95))
-                .frame(width: 40, height: 40)
+                .frame(width: 52, height: 52)
+                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PlayerPressStyle { pressed in
+            if disabled { return }
+            if pressed { holdHide() } else { releaseHide() }
+        })
         .disabled(disabled)
     }
 
@@ -1718,12 +1755,22 @@ struct VLCPlayerScreen: View {
         if showControls { scheduleHide() }
     }
 
+    /// 手指按住控件时暂停自动隐藏，避免按下瞬间控件被隐藏导致点击被取消
+    private func holdHide() {
+        hideTask?.cancel()
+        hideTask = nil
+    }
+
+    private func releaseHide() {
+        if showControls { scheduleHide() }
+    }
+
     private func scheduleHide() {
         hideTask?.cancel()
         hideTask = Task {
-            try? await Task.sleep(nanoseconds: 4_500_000_000)
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
             if Task.isCancelled { return }
-            if controller.isPlaying && !dragging && panel == nil && !locked && !controller.pipActive {
+            if controller.isPlaying && !dragging && panel == nil && !locked && !controller.pipActive && !pressBoosted {
                 withAnimation(.easeInOut(duration: 0.2)) { showControls = false }
             }
         }
