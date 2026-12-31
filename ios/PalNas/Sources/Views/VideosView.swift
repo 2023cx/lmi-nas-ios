@@ -1052,6 +1052,7 @@ struct PlayerView: View {
     @StateObject private var session = PlaySession()
     @State private var useSystem = false      // 内置内核打不开，才退到系统播放器 + 服务端换壳
     @State private var resumeAt: Double = 0   // 续播位置（秒），系统播放器用
+    @State private var switchingTo: Int? = nil   // 正在切换的集 id，挡住切集过程中的重复点击
 
     @State private var currentId: Int
     @State private var currentTitle: String
@@ -1087,16 +1088,16 @@ struct PlayerView: View {
                     currentEpisodeId: currentId,
                     seriesTitle: seriesTitle,
                     onSelectEpisode: { ep in
-                        Task { await switchEpisode(ep) }
+                        Task { @MainActor in requestSwitch(ep) }
                     },
                     onPrevEpisode: {
                         if let ep = neighborEpisode(-1) {
-                            Task { await switchEpisode(ep) }
+                            Task { @MainActor in requestSwitch(ep) }
                         }
                     },
                     onNextEpisode: {
                         if let ep = neighborEpisode(1) {
-                            Task { await switchEpisode(ep) }
+                            Task { @MainActor in requestSwitch(ep) }
                         }
                     }
                 )
@@ -1177,17 +1178,32 @@ struct PlayerView: View {
         return episodes[n]
     }
 
+    /// 播放页内切集：不卸载播放页（避免 VLC 画布重建后黑屏），也不再等上报进度接口；
+    /// 点击后立刻暂停旧画面并出缓冲圈，拿到新地址后只改 url 让 VLC 原地换片。
     @MainActor
-    private func switchEpisode(_ ep: VideoCard) async {
-        guard !useSystem, ep.id != currentId else { return }
-        await report(id: currentId)
-        let pos = await resumeTime(for: ep.id)
-        playbackURL = nil        // 先卸掉旧画面，等新一集的缓存/直链地址算好再开
-        currentId = ep.id
-        vlc.startAt = pos
-        resumeAt = pos
+    private func requestSwitch(_ ep: VideoCard) {
+        guard !useSystem, ep.id != currentId, switchingTo == nil else { return }
+        guard let api = app.api, let remote = api.mediaURL(ep.id) else { return }
+        switchingTo = ep.id
+        let oldId = currentId
+        let (cur, tot) = currentPlayback()
+        if tot > 0, cur > 3 {
+            // 进度上报不阻塞切集，后台写回即可
+            Task { try? await api.savePlay(id: oldId, position: cur, duration: tot) }
+        }
         let t = (ep.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         currentTitle = t.isEmpty ? seriesTitle : t
+        vlc.prepareForSwitch()
+        Task { @MainActor in
+            let newURL = await VideoCacheManager.shared.playbackURL(for: ep.id, remote: remote)
+            let pos = await resumeTime(for: ep.id)
+            switchingTo = nil
+            guard !useSystem, currentId == oldId, ep.id != currentId else { return }
+            vlc.startAt = pos
+            resumeAt = pos
+            currentId = ep.id
+            playbackURL = newURL   // VLCPlayerScreen 保持挂载，onChange(of: url) 里 controller.open(newURL)
+        }
     }
 
     private func report(id vid: Int) async {

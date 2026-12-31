@@ -43,8 +43,12 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPicture
     private var lastTime: Double = -1
     private var lastAdvance = Date()
     private var wantPlay = false
+    /// VLC 的 drawable 是弱引用；切集复用同一个播放器时如果旧画布被释放或 vout 重建没拿到画布，
+    /// 就会出现“有声音、黑屏、转圈”。这里保留当前画布并在每次 open 时重新绑定。
+    private weak var drawableView: UIView?
 
     func attach(_ view: UIView) {
+        drawableView = view
         player.drawable = view
     }
 
@@ -72,8 +76,19 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPicture
         return true
     }
 
+    /// 切集前先让旧画面停下来并立刻出缓冲圈，避免用户点了没反应、又重复点
+    func prepareForSwitch() {
+        stopTicker()
+        wantPlay = false
+        player.pause()
+        isPlaying = false
+        buffering = true
+        lastAdvance = Date()
+    }
+
     func open(_ url: URL) {
         stopTicker()
+        wantPlay = false
         player.stop()
         failed = nil
         buffering = true
@@ -102,10 +117,16 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPicture
             media.addOption(":clock-jitter=5000")
             media.addOption(":clock-synchro=-1")
         }
+        if let v = drawableView { player.drawable = v }
         player.media = media
         player.delegate = self
         player.rate = rate
         player.play()
+        // 首次进入或切集时 SwiftUI 画布可能比 onAppear 晚一步挂到 window；下一轮 runloop 再绑一次
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let v = self.drawableView else { return }
+            self.player.drawable = v
+        }
         startTicker()
     }
 
