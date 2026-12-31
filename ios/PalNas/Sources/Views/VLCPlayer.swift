@@ -122,14 +122,15 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPicture
             buffering = false
             return
         }
-        // 走 NAS/百度网盘转发会有轻微抖动：缓存给足一点；VLC 4 网播默认自动选主时钟，
-        // 长时间播放时输入时钟/硬解波动可能让音画越漂越远，固定让音频时钟做主时钟并保持默认同步
+        // 走 NAS/百度网盘转发会有轻微抖动：缓存给足一点。
+        // 时钟不能再用 audio 主控：VLC 4 音频主时钟模式下长按倍速会动态改音频输出速率，
+        // 主时钟一旦被延迟/重采样就会带着整条时间线漂移，表现就是倍速时音画不同步。
+        // 改为 input（PCR 输入时钟），音视频都向片源自带时间戳对齐（服务端已修复 stts 空洞），
+        // 倍速、长按加速和松手回落时由 VLC 3 同款机制各自追赶输入时钟。
         if !url.isFileURL {
             media.addOption(":network-caching=3000")
             media.addOption(":http-reconnect=true")
-            media.addOption(":clock-master=audio")
-            media.addOption(":clock-jitter=5000")
-            media.addOption(":clock-synchro=-1")
+            media.addOption(":clock-master=input")
         }
         if let v = drawableView { player.drawable = v }
         player.media = media
