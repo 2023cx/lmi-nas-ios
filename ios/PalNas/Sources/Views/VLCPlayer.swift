@@ -11,7 +11,7 @@ struct VLCSubtitleTrack: Identifiable, Equatable {
 /// 内置播放内核：VLC 自己解封装（MKV / AVI / TS 随便）+ VideoToolbox 硬解 H.264、HEVC，
 /// 直接拉 /media/<id> 原文件，不像 AVPlayer 那样挑容器、挑 hvc1 标记，也不用服务端先换壳。
 final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPictureMediaControlling {
-    let player = VLCMediaPlayer()
+    var player = VLCMediaPlayer()
 
     @Published var isPlaying = false
     @Published var position: Double = 0        // 0...1，进度条用
@@ -97,7 +97,7 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPicture
         start(url, at: startAt)
     }
 
-    private func start(_ url: URL, at seekTime: Double) {
+    private func start(_ url: URL, at seekTime: Double, viaOption: Bool = false) {
         stopTicker()
         wantPlay = false
         player.stop()
@@ -109,12 +109,11 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPicture
         wantPlay = true
         isPlaying = false
         position = 0
-        current = 0
+        current = seekTime > 1 ? seekTime : 0
         total = 0
-        boosted = false
         subtitleTracks = []
         selectedSubtitleIndex = nil
-        startApplied = false
+        startApplied = viaOption && seekTime > 1
         lastTime = -1
         lastAdvance = Date()
         guard let media = VLCMedia(url: url) else {
@@ -123,20 +122,20 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPicture
             return
         }
         // 走 NAS/百度网盘转发会有轻微抖动：缓存给足一点。
-        // 时钟选 monotonic（系统单调时钟）：
-        // - audio 主时钟在 VLC 4 长按动态改倍速时会跟着音频重采样漂移，导致倍速时音画不同步；
-        // - input 主时钟依赖 demux 的 PCR 更新，网络流是一段一段读进来的，VLC 会不断暂停音频去追 PCR，
-        //   表现就是倍速时声音断断续续；
-        // - monotonic 是平滑的系统时钟，音视频都跟随它，倍速变化时音频连续重采样、视频跟随，不会漂也不会断。
+        // 主时钟用 audio：VLC 4 里正常倍速播放稳定、音频连续；
+        // 动态改倍速会触发 VLC 4 音频主时钟漂移/输入时钟断音，所以倍速切换改为重建一条全新管线并带着目标倍速启动。
         if !url.isFileURL {
             media.addOption(":network-caching=3000")
             media.addOption(":http-reconnect=true")
-            media.addOption(":clock-master=monotonic")
+            media.addOption(":clock-master=audio")
+            if viaOption, seekTime > 1 {
+                media.addOption(String(format: ":start-time=%.3f", seekTime))
+            }
         }
         if let v = drawableView { player.drawable = v }
         player.media = media
         player.delegate = self
-        player.rate = rate
+        player.rate = boosted ? boostRate : rate
         player.play()
         // 首次进入或切集时 SwiftUI 画布可能比 onAppear 晚一步挂到 window；下一轮 runloop 再绑一次
         DispatchQueue.main.async { [weak self] in
@@ -184,11 +183,33 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPicture
         seek(to: (current + seconds) / total)
     }
 
+    /// 倍速不热切换 VLC 的播放速率（VLC 4 在动态改倍速时会音画漂移或断音），
+    /// 而是把旧管线停掉、新建一个 VLCMediaPlayer，并按目标倍速从头播放当前进度。
+    private func rebuildPipelineForRate() {
+        let effective = boosted ? boostRate : rate
+        guard let url = currentURL, wantPlay, player.isPlaying else {
+            player.rate = effective
+            return
+        }
+        let pos = max(current, lastTime, 0)
+        stopTicker()
+        wantPlay = false
+        retrying = false
+        let old = player
+        old.delegate = nil
+        old.stop()
+        let fresh = VLCMediaPlayer()
+        player = fresh
+        if let v = drawableView { fresh.drawable = v }
+        fresh.delegate = self
+        start(url, at: pos, viaOption: true)
+    }
+
     /// 长按加速：按住时按当前倍速再乘 2（最高 4x），松手回到当前常速。
     func setBoost(_ on: Bool) {
         guard on != boosted else { return }
         boosted = on
-        player.rate = on ? boostRate : rate
+        rebuildPipelineForRate()
     }
 
     /// 临时加速的倍率（播放页「长按加速」用的）
@@ -198,9 +219,10 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPicture
 
     func setRate(_ r: Float) {
         let v = min(4.0, max(0.25, r))
+        guard abs(v - rate) > 0.001 else { return }
         rate = v
         if !boosted {
-            player.rate = v
+            rebuildPipelineForRate()
         }
     }
 
@@ -373,7 +395,6 @@ extension VLCPlayerController: VLCMediaPlayerDelegate {
             case .playing:
                 self.isPlaying = true
                 self.buffering = false
-                self.player.rate = self.boosted ? self.boostRate : self.rate
                 self.refreshTextTracks()
             case .paused:
                 self.isPlaying = false
