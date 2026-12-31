@@ -494,26 +494,37 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPicture
     }
 
     private func handlePlaybackError() {
-        if retrying { return }
-        if wantPlay, let url = currentURL, retryCount < 2 {
-            retrying = true
-            retryCount += 1
-            let resume = max(current, lastTime, 0)
-            stopTicker()
-            buffering = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-                guard let self, self.wantPlay else {
-                    self?.retrying = false
-                    return
-                }
-                self.start(url, at: resume)
-            }
+        if stagedCandidate != nil {
+            retryStagedCandidate()
             return
         }
+        // VLC 在 HTTP 起播阶段偶发直接报 error（0:00/0:00），其实是误报；
+        // 不再弹「内置播放器打不开这条片子」，改为静默重试：每次都重建一个干净的 VLCMediaPlayer 从当前进度重新起播。
+        guard wantPlay, let url = currentURL, !retrying else { return }
+        retrying = true
+        retryCount += 1
+        let resume = max(current, lastTime, 0)
         stopTicker()
-        buffering = false
-        if failed == nil { failed = "播放内核打不开这条片子" }
-        pipController?.invalidatePlaybackState()
+        buffering = true
+        failed = nil
+        let delay = min(2.0, 0.4 + 0.3 * Double(min(retryCount, 5)))
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, self.wantPlay else {
+                self?.retrying = false
+                return
+            }
+            self.retrying = false
+            if self.retryCount > 1 || self.player.state == .error {
+                let old = self.player
+                old.delegate = nil
+                old.stop()
+                let fresh = VLCMediaPlayer()
+                self.player = fresh
+                if let v = self.drawableView { fresh.drawable = v }
+                fresh.delegate = self
+            }
+            self.start(url, at: resume)
+        }
     }
 
     private func tick() {
@@ -827,9 +838,7 @@ struct VLCPlayerScreen: View {
                     .allowsHitTesting(false)
             }
 
-            if let f = controller.failed {
-                failedPanel(f)
-            }
+            // 内核误报不再展示错误页，由 controller 静默重建重试
 
             // 长按加速的角标
             if controller.boosted {
