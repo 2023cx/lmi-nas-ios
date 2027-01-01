@@ -14,6 +14,7 @@ struct PanView: View {
     @State private var showTasks = false
     @State private var showSetup = false
     @State private var showShare = false
+    @State private var showDup = false
     @State private var pendingDelete: PanFile?
     @State private var pendingRename: PanFile?
     @State private var renameText = ""
@@ -77,6 +78,15 @@ struct PanView: View {
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button {
+                        showDup = true
+                    } label: {
+                        Image(systemName: "doc.on.doc")
+                    }
+                    .accessibilityLabel("剧集查重")
+                    .disabled(!loggedIn)
+                }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button {
                         showShare = true
                     } label: {
                         Image(systemName: "arrow.triangle.2.circlepath")
@@ -99,6 +109,10 @@ struct PanView: View {
             }
             .sheet(isPresented: $showShare) {
                 PanShareSheet { Task { await load() } }
+                    .environmentObject(app)
+            }
+            .sheet(isPresented: $showDup) {
+                DupScanSheet()
                     .environmentObject(app)
             }
             .alert("删除\(pendingDelete?.isDir == true ? "文件夹" : "文件")？", isPresented: Binding(
@@ -714,5 +728,360 @@ private struct SwipeFileRow: View {
             offset = 0
         }
         if openedKey == key { openedKey = nil }
+    }
+}
+
+// MARK: - 剧集查重
+struct DupScanSheet: View {
+    @EnvironmentObject var app: AppState
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var running = false
+    @State private var scanned: Double = 0
+    @State private var total: Double = 1
+    @State private var current = ""
+    @State private var errorText: String?
+    @State private var shows: [DupShow]?
+    @State private var startKey = 0
+    @State private var toast: String?
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if running {
+                    progressSection
+                } else if let e = errorText {
+                    scanErrorSection(e)
+                } else if let shows, !shows.isEmpty {
+                    resultList(shows)
+                } else {
+                    VStack(spacing: 14) {
+                        Image(systemName: "doc.on.doc")
+                            .font(.system(size: 44))
+                            .foregroundColor(Color.palMuted)
+                        Text("扫描网盘剧集目录，找出同一集存了多份的剧集文件夹，\n由你逐个点进去勾选要删的重复文件。")
+                            .font(.system(size: 13))
+                            .foregroundColor(Color.palMuted)
+                            .multilineTextAlignment(.center)
+                    }
+                    .padding(.top, 120)
+                }
+            }
+            .background(Color.palBg.ignoresSafeArea())
+            .navigationTitle("剧集查重")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    if !running {
+                        Button("重新扫描") { startKey += 1 }
+                            .font(.system(size: 13.5))
+                    }
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if let toast {
+                    Text(toast)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
+                        .background(Capsule().fill(Color.black.opacity(0.75)))
+                        .padding(.bottom, 20)
+                        .transition(.opacity)
+                }
+            }
+        }
+        .task(id: startKey) { await bootstrap() }
+    }
+
+    private var progressSection: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("正在扫描网盘目录…")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundColor(Color.palText)
+            ProgressView(value: scanned, total: max(total, 1))
+            HStack {
+                Text(current.isEmpty ? " " : current)
+                    .font(.system(size: 11.5))
+                    .foregroundColor(Color.palMuted)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer()
+                Text("\(Int(scanned)) / \(Int(total))")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundColor(Color.palMuted)
+            }
+            Text("全盘扫描约需 1–3 分钟，期间可以关掉此页面，扫描会在 NAS 后台继续。")
+                .font(.system(size: 11.5))
+                .foregroundColor(Color.palMuted)
+        }
+        .padding(16)
+        .cardBackground()
+        .padding(.horizontal, 14)
+        .padding(.top, 18)
+    }
+
+    private func scanErrorSection(_ msg: String) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.circle.fill")
+                    .foregroundColor(Color.palBad)
+                Text("扫描失败")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundColor(Color.palBad)
+            }
+            Text(msg)
+                .font(.system(size: 12))
+                .foregroundColor(Color.palMuted)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("重试") { startKey += 1 }
+                .font(.system(size: 13.5, weight: .medium))
+        }
+        .padding(16)
+        .cardBackground()
+        .padding(.horizontal, 14)
+        .padding(.top, 18)
+    }
+
+    private func resultList(_ shows: [DupShow]) -> some View {
+        List {
+            Section {
+                ForEach(shows) { show in
+                    NavigationLink(value: show) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(show.name ?? "")
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundColor(Color.palText)
+                                .lineLimit(1)
+                            Text("\(show.dup_eps ?? 0) 集存在重复 · 重复文件合计 \(fmtBytes(show.size ?? 0))")
+                                .font(.system(size: 11.5))
+                                .foregroundColor(Color.palMuted)
+                        }
+                        .padding(.vertical, 3)
+                    }
+                }
+            } header: {
+                Text("共 \(shows.count) 部剧集有同集多份的情况，点进去勾选要删除的文件（移入回收站，可恢复）")
+                    .font(.system(size: 11.5))
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationDestination(for: DupShow.self) { show in
+            DupShowDetailView(show: show) { t in toast = t }
+        }
+    }
+
+    private func fmtBytes(_ n: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: n, countStyle: .file)
+    }
+
+    private func bootstrap() async {
+        guard let api = app.api else { return }
+        errorText = nil
+        shows = nil
+        running = false
+        let force = startKey > 0
+        let startedAt = Date().timeIntervalSince1970
+        var misses = 0
+        do {
+            var st = try await api.panDupStatus()
+            if force || st.result == nil {
+                _ = try await api.panDupScan(force: force)
+            }
+            while !Task.isCancelled {
+                if let e = st.error, !e.isEmpty {
+                    errorText = e
+                    return
+                }
+                running = st.running == true
+                scanned = Double(st.scanned ?? 0)
+                total = max(Double(st.total ?? 1), 1)
+                current = st.current ?? ""
+                if running {
+                    misses = 0
+                } else if st.running != true {
+                    if force, let r = st.result, (st.finished_at ?? 0) <= startedAt {
+                        // 强制重扫期间还挂着旧结果，等新一轮完成
+                    } else if let r = st.result {
+                        shows = r
+                        return
+                    } else {
+                        misses += 1
+                        if misses >= 3 {
+                            errorText = "扫描似乎没有开始，请重试。"
+                            return
+                        }
+                    }
+                }
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                st = try await api.panDupStatus()
+            }
+        } catch {
+            errorText = error.localizedDescription
+        }
+    }
+}
+
+/// 单部剧的重复集明细：每集一个分组，勾选要删的文件后移入回收站
+struct DupShowDetailView: View {
+    let show: DupShow
+    var showToast: (String) -> Void
+
+    @State private var selected = Set<String>()
+    @State private var confirming = false
+    @State private var deleting = false
+
+    private var selectedSize: Int64 {
+        epsFiles.reduce(0) { $0 + (selected.contains($1.path ?? "") ? ($1.size ?? 0) : 0) }
+    }
+
+    private var selectedCount: Int {
+        epsFiles.filter { selected.contains($0.path ?? "") }.count
+    }
+
+    private var epsFiles: [DupFile] {
+        (show.eps ?? []).flatMap { $0.files ?? [] }
+    }
+
+    var body: some View {
+        List {
+            ForEach(show.eps ?? []) { ep in
+                Section {
+                    ForEach(ep.files ?? []) { f in
+                        row(f)
+                    }
+                } header: {
+                    HStack(spacing: 6) {
+                        Text((ep.season ?? 1) > 1 ? "S\(ep.season ?? 1) 第 \(ep.ep ?? 0) 集" : "第 \(ep.ep ?? 0) 集")
+                            .font(.system(size: 12.5, weight: .semibold))
+                        Text("· \(ep.files?.count ?? 0) 份")
+                            .font(.system(size: 11.5))
+                            .foregroundColor(Color.palMuted)
+                        Spacer()
+                        Text("合计 \(fmtBytes((ep.files ?? []).reduce(0) { $0 + ($1.size ?? 0) }))")
+                            .font(.system(size: 11.5))
+                            .foregroundColor(Color.palMuted)
+                    }
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle(show.name ?? "")
+        .navigationBarTitleDisplayMode(.inline)
+        .safeAreaInset(edge: .bottom) {
+            if selectedCount > 0 {
+                HStack {
+                    Text("已选 \(selectedCount) 个 · \(fmtBytes(selectedSize))")
+                        .font(.system(size: 13, weight: .medium))
+                        .lineLimit(1)
+                    Spacer()
+                    Button(deleting ? "删除中…" : "删除所选") {
+                        confirming = true
+                    }
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 9)
+                    .background(Capsule().fill(deleting ? Color.palBad.opacity(0.5) : Color.palBad))
+                    .disabled(deleting)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(.ultraThinMaterial)
+            }
+        }
+        .alert("删除所选 \(selectedCount) 个文件？", isPresented: $confirming) {
+            Button("删除", role: .destructive) {
+                Task { await doDelete() }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("文件将移入百度网盘回收站，可在回收站中恢复。")
+        }
+        .onAppear { preselectJunk() }
+    }
+
+    private func row(_ f: DupFile) -> some View {
+        let path = f.path ?? ""
+        return Button {
+            if !deleting {
+                if selected.contains(path) { selected.remove(path) } else { selected.insert(path) }
+            }
+        } label: {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: selected.contains(path) ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 19))
+                    .foregroundColor(selected.contains(path) ? Color.palBad : Color.palMuted.opacity(0.5))
+                    .padding(.top, 1)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(f.name ?? "")
+                            .font(.system(size: 13.5, weight: selected.contains(path) ? .medium : .regular))
+                            .foregroundColor(Color.palText)
+                            .lineLimit(1)
+                        if f.junk == true {
+                            Text("疑似副本")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1.5)
+                                .background(Capsule().fill(Color.palBad))
+                        }
+                    }
+                    HStack(spacing: 8) {
+                        if let sub = f.sub, !sub.isEmpty {
+                            Text(sub)
+                                .font(.system(size: 11))
+                                .foregroundColor(Color.palAccent)
+                                .lineLimit(1)
+                        }
+                        Text(fmtBytes(f.size ?? 0))
+                            .font(.system(size: 11))
+                            .foregroundColor(Color.palMuted)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .listRowBackground(selected.contains(path) ? Color.palBad.opacity(0.06) : Color.clear)
+    }
+
+    /// 疑似转存副本（06(1).mp4 这类）默认帮用户勾上，其余由用户自己判断
+    private func preselectJunk() {
+        for f in epsFiles where f.junk == true {
+            if let p = f.path { selected.insert(p) }
+        }
+    }
+
+    private func doDelete() async {
+        guard let api = app.api else { return }
+        deleting = true
+        defer { deleting = false }
+        do {
+            let paths = Array(selected)
+            let r = try await api.panDelete(paths)
+            let ok = r.deleted ?? []
+            let fail = r.failed ?? []
+            if !ok.isEmpty {
+                showToast("已移入回收站 \(ok.count) 个文件" + (fail.isEmpty ? "" : "，\(fail.count) 个失败"))
+            }
+            if !fail.isEmpty {
+                selected = Set(fail)
+                showToast("\(fail.count) 个文件删除失败，请稍后重试")
+            } else {
+                selected.removeAll()
+            }
+        } catch {
+            showToast("删除失败：\(error.localizedDescription)")
+        }
+    }
+
+    private func fmtBytes(_ n: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: n, countStyle: .file)
     }
 }

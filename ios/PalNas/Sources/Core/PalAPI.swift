@@ -672,6 +672,16 @@ struct PalAPI {
         try await post(PanDeleted.self, .pan, "/api/delete", ["paths": paths], timeout: 45)
     }
 
+    /// 启动后台剧集查重扫描（force=true 忽略缓存重扫）
+    func panDupScan(force: Bool) async throws -> PanMsg {
+        try await post(PanMsg.self, .pan, "/api/dup/scan", ["force": force], timeout: 20)
+    }
+
+    /// 查重扫描进度/结果（result 为 null 表示还没扫完）
+    func panDupStatus() async throws -> DupScanStatus {
+        try await get(DupScanStatus.self, .pan, "/api/dup/status")
+    }
+
     /// 重命名网盘文件/文件夹（newname 只填新名称，不带目录）
     func panRename(path: String, newname: String) async throws -> PanRenamed {
         try await post(PanRenamed.self, .pan, "/api/rename",

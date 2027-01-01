@@ -528,6 +528,43 @@ struct PanStarted: Decodable {
     var ids: [Int]?
 }
 
+// MARK: 剧集查重（palpan /api/dup/*）
+struct DupFile: Decodable, Identifiable, Hashable {
+    var path: String?
+    var name: String?
+    var sub: String?
+    var size: Int64?
+    var junk: Bool?
+    var id: String { path ?? name ?? UUID().uuidString }
+}
+
+struct DupEp: Decodable, Identifiable, Hashable {
+    var season: Int?
+    var ep: Int?
+    var files: [DupFile]?
+    var id: String { "S\(season ?? 0)E\(ep ?? 0)" }
+}
+
+struct DupShow: Decodable, Identifiable, Hashable {
+    var path: String?
+    var name: String?
+    var dup_eps: Int?
+    var size: Int64?
+    var eps: [DupEp]?
+    var id: String { path ?? name ?? UUID().uuidString }
+}
+
+struct DupScanStatus: Decodable {
+    var ok: Bool?
+    var running: Bool?
+    var scanned: Int?
+    var total: Int?
+    var current: String?
+    var error: String?
+    var result: [DupShow]?
+    var finished_at: Double?
+}
+
 struct PanDeleted: Decodable {
     var ok: Bool?
     var deleted: [String]?
