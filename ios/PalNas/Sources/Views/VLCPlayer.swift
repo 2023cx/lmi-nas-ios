@@ -748,6 +748,7 @@ struct VLCPlayerScreen: View {
     let onFallback: (String) -> Void
 
     @ObservedObject var controller: VLCPlayerController
+    @Environment(\.scenePhase) private var scenePhase
 
     // 剧集信息由 PlayerView 传入；文件播放器等不传时默认空
     var episodes: [VideoCard] = []
@@ -977,6 +978,13 @@ struct VLCPlayerScreen: View {
                 withAnimation(.easeInOut(duration: 0.18)) { showControls = true }
                 scheduleHide()
             }
+        }
+        .onChange(of: scenePhase) { ph in
+            // 息屏/锁屏/切到后台自动暂停：App 声明了后台音频能力，不主动暂停的话
+            // 黑屏后声音会一直放。开画中画时不暂停，那本来就是息屏继续看的场景。
+            // 回来后不自动续播，由用户点播放键继续（恢复链路已覆盖息屏后的死状态）。
+            guard ph != .active, !controller.pipActive else { return }
+            controller.pause()
         }
         .onDisappear {
             keepAwake(false)
