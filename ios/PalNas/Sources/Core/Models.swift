@@ -518,6 +518,8 @@ struct PanStatus: Decodable {
     var client_id: String?
     var download_root: String?
     var tasks: Int?
+    var quota_total: Int64?
+    var quota_used: Int64?
 }
 
 struct PanStarted: Decodable {

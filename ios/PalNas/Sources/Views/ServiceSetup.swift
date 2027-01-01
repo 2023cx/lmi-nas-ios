@@ -924,6 +924,88 @@ struct VideoSettingsSheet: View {
         .cardBackground(padding: 16)
     }
 
+    // MARK: 存储空间
+
+    private var quotaRemaining: Int64? {
+        guard let t = status?.quota_total, let u = status?.quota_used, t > 0, u >= 0, u <= t else { return nil }
+        return t - u
+    }
+
+    private var quotaBarGradient: LinearGradient {
+        LinearGradient(colors: [Color(red: 0.25, green: 0.55, blue: 0.99),
+                                Color(red: 0.48, green: 0.42, blue: 0.99),
+                                Color(red: 0.30, green: 0.85, blue: 0.98)],
+                       startPoint: .leading, endPoint: .trailing)
+    }
+
+    private var usedRatio: CGFloat {
+        guard let t = status?.quota_total, t > 0, let u = status?.quota_used else { return 0 }
+        return min(1, max(0.01, CGFloat(u) / CGFloat(t)))
+    }
+
+    private var quotaUsedText: String {
+        ByteCountFormatter.string(fromByteCount: status?.quota_used ?? 0, countStyle: .file)
+    }
+
+    private var quotaTotalText: String {
+        ByteCountFormatter.string(fromByteCount: status?.quota_total ?? 0, countStyle: .file)
+    }
+
+    private var storageCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                ZStack {
+                    Circle()
+                        .fill(quotaBarGradient)
+                        .frame(width: 36, height: 36)
+                    Image(systemName: "externaldrive.badge.icloud")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(.white)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("存储空间")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(Color.palText)
+                    Text("百度网盘账号容量")
+                        .font(.system(size: 11))
+                        .foregroundColor(Color.palMuted)
+                }
+                Spacer(minLength: 0)
+                Text("已用 \(Int((usedRatio * 100).rounded()))%")
+                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(quotaBarGradient))
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(ByteCountFormatter.string(fromByteCount: quotaRemaining ?? 0, countStyle: .file))
+                    .font(.system(size: 28, weight: .bold, design: .rounded))
+                    .foregroundStyle(quotaBarGradient)
+                Text("可用")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(Color.palMuted)
+            }
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.palLine.opacity(0.6))
+                    Capsule()
+                        .fill(quotaBarGradient)
+                        .frame(width: max(10, geo.size.width * usedRatio))
+                }
+            }
+            .frame(height: 10)
+            HStack {
+                Text("已用 \(quotaUsedText)")
+                Spacer()
+                Text("共 \(quotaTotalText)")
+            }
+            .font(.system(size: 11.5))
+            .foregroundColor(Color.palMuted)
+        }
+        .cardBackground(padding: 14)
+    }
+
     // MARK: 动作
 
     private func say(_ s: String, _ c: Color) {
@@ -1115,7 +1197,13 @@ struct PanSetupSheet: View {
                     switch step {
                     case 1: credentialsCard
                     case 2: authCard
-                    default: accountCard
+                    default:
+                        VStack(spacing: 14) {
+                            accountCard
+                            if quotaRemaining != nil {
+                                storageCard
+                            }
+                        }
                     }
                 }
                 .padding(14)
