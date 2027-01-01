@@ -18,6 +18,8 @@ struct VideosView: View {
     @State private var resume: [String: PlayHistory] = [:]
     @State private var history: [PlayHistory] = []
     @State private var roots: [String] = []
+    @State private var pendingScrape = false
+    @State private var scraping: ScrapeState?
     @State private var source = "local"
     @State private var panDir = ""
     @State private var files = 0
@@ -109,8 +111,7 @@ struct VideosView: View {
         ToolbarItemGroup(placement: .navigationBarTrailing) {
             Menu {
                 Button { showSettings = true } label: { Label("影音设置与刮削", systemImage: "gearshape") }
-                Button { Task { await load() } } label: { Label("刷新影库", systemImage: "arrow.clockwise") }
-                Button { Task { await rescan(full: false) } } label: { Label("扫描媒体目录", systemImage: "arrow.triangle.2.circlepath") }
+                Button { Task { await refreshAndScrape() } } label: { Label("刷新与刮削", systemImage: "arrow.triangle.2.circlepath") }
                 Button { pickRandom() } label: { Label("随机选一部", systemImage: "shuffle") }
                     .disabled(discover ? index.cards.isEmpty : results.isEmpty)
                 Toggle("顶部自动轮播", isOn: $rotate)
@@ -131,6 +132,7 @@ struct VideosView: View {
                     Section {
                         if searching { searchField }
                         scanBanner
+                        scrapeBanner
                         if let error {
                             Button { Task { await load() } } label: {
                                 Label(error + " · 点击重试", systemImage: "arrow.clockwise").font(.footnote)
@@ -218,6 +220,21 @@ struct VideosView: View {
         }
     }
 
+    @ViewBuilder private var scrapeBanner: some View {
+        if let s = scraping, s.running == true {
+            Button { showSettings = true } label: {
+                HStack {
+                    ProgressView().tint(CinemaPalette.ice)
+                    VStack(alignment: .leading) {
+                        Text("刮削中 · \(s.done ?? 0) / \(s.total ?? 0) · 成功 \(s.ok ?? 0) · 失败 \(s.fail ?? 0)")
+                        Text(s.current ?? "正在刮削缺信息的影片").lineLimit(1).foregroundColor(CinemaPalette.muted)
+                    }
+                    Spacer(); Image(systemName: "chevron.right")
+                }.font(.caption).padding(12).background(CinemaPalette.panel, in: RoundedRectangle(cornerRadius: 12))
+            }.buttonStyle(.plain).padding(.horizontal, 16)
+        }
+    }
+
     private var skeleton: some View {
         VStack(spacing: 18) {
             RoundedRectangle(cornerRadius: 22).fill(CinemaPalette.panel).frame(height: 280)
@@ -260,6 +277,55 @@ struct VideosView: View {
         } catch {
             self.error = "扫描失败：\(error.localizedDescription)"
         }
+    }
+
+    /// 刷新与刮削：先扫一遍所有媒体目录（含网盘目录），扫完自动接着刮削缺信息的影片，
+    /// 两步串行全部完成后才重读片库，一条链走完，中途不用再点任何东西。
+    @MainActor private func refreshAndScrape() async {
+        guard let api = app.api else { return }
+        pendingScrape = true
+        scanWatcher.onFinished = {
+            if pendingScrape {
+                pendingScrape = false
+                Task { await startFullScrape(api) }
+            } else {
+                Task { await load() }
+            }
+        }
+        do {
+            let d = try await api.videoScanStart(full: false)
+            scanWatcher.scan = d.scan
+            scanWatcher.attach(api)
+        } catch {
+            pendingScrape = false
+            scanWatcher.onFinished = { Task { await load() } }
+            self.error = "刷新失败：\(error.localizedDescription)"
+        }
+    }
+
+    /// 扫描结束后的全库刮削（只刮缺信息的），一直轮询到刮完，再刷新片库
+    @MainActor private func startFullScrape(_ api: PalAPI) async {
+        do {
+            let d = try await api.scrapeStart(mode: "missing")
+            scraping = d.scrape
+            var misses = 0
+            while scraping?.running == true {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                if let s = try? await api.scrapeStatus() {
+                    misses = 0
+                    scraping = s.scrape
+                } else {
+                    misses += 1
+                    if misses >= 4 { break }
+                }
+            }
+            scraping = nil
+        } catch {
+            scraping = nil
+            self.error = "刮削失败：\(error.localizedDescription)"
+        }
+        scanWatcher.onFinished = { Task { await load() } }
+        await load()
     }
 
     @ViewBuilder private var discovery: some View {
