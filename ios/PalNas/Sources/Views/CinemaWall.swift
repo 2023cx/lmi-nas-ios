@@ -161,25 +161,35 @@ struct VideosView: View {
     private var wall: some View {
         ScrollViewReader { scroll in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 19) {
-                    tabs.id("cinema-top")
-                    if searching { searchField }
-                    scanBanner
-                    if let error {
-                        Button { Task { await load() } } label: {
-                            Label(error + " · 点击重试", systemImage: "arrow.clockwise").font(.footnote)
-                                .foregroundColor(CinemaPalette.gold).padding(.horizontal, 16)
+                LazyVStack(alignment: .leading, spacing: 19, pinnedViews: [.sectionHeaders]) {
+                    Section {
+                        if searching { searchField }
+                        scanBanner
+                        if let error {
+                            Button { Task { await load() } } label: {
+                                Label(error + " · 点击重试", systemImage: "arrow.clockwise").font(.footnote)
+                                    .foregroundColor(CinemaPalette.gold).padding(.horizontal, 16)
+                            }
                         }
+                        if index.cards.isEmpty {
+                            if loading || (!loaded && error == nil) { skeleton }
+                            else if error == nil { emptyLibrary }
+                        } else if discover {
+                            discovery
+                        } else {
+                            catalog
+                        }
+                    } header: {
+                        // 顶部导航固定：往下翻多久都能直接点「片库/电影/剧集/想看」切页，
+                        // 不用先滚回最顶上。底色和页面一致，内容从它下面滑过去。
+                        tabs
+                            .id("cinema-top")
+                            .frame(maxWidth: .infinity)
+                            .background(CinemaPalette.ink)
+                            .padding(.top, 5)
+                            .padding(.bottom, 2)
                     }
-                    if index.cards.isEmpty {
-                        if loading || (!loaded && error == nil) { skeleton }
-                        else if error == nil { emptyLibrary }
-                    } else if discover {
-                        discovery
-                    } else {
-                        catalog
-                    }
-                }.padding(.top, 5).padding(.bottom, 30)
+                }.padding(.bottom, 30)
             }
             .background(CinemaPalette.ink.ignoresSafeArea())
             .foregroundColor(.white)
