@@ -934,6 +934,7 @@ struct DupShowDetailView: View {
     @State private var selected = Set<String>()
     @State private var confirming = false
     @State private var deleting = false
+    @State private var eps: [DupEp] = []
 
     private var selectedSize: Int64 {
         epsFiles.reduce(0) { $0 + (selected.contains($1.path ?? "") ? ($1.size ?? 0) : 0) }
@@ -944,12 +945,12 @@ struct DupShowDetailView: View {
     }
 
     private var epsFiles: [DupFile] {
-        (show.eps ?? []).flatMap { $0.files ?? [] }
+        eps.flatMap { $0.files ?? [] }
     }
 
     var body: some View {
         List {
-            ForEach(show.eps ?? []) { ep in
+            ForEach(eps) { ep in
                 Section {
                     ForEach(ep.files ?? []) { f in
                         row(f)
@@ -972,22 +973,29 @@ struct DupShowDetailView: View {
         .listStyle(.insetGrouped)
         .navigationTitle(show.name ?? "")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button(deleting ? "删除中…" : "删除") {
+                    confirming = true
+                }
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundColor(selectedCount > 0 ? Color.palBad : Color.palMuted.opacity(0.6))
+                .disabled(selectedCount == 0 || deleting)
+            }
+        }
         .safeAreaInset(edge: .bottom) {
             if selectedCount > 0 {
                 HStack {
-                    Text("已选 \(selectedCount) 个 · \(fmtBytes(selectedSize))")
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 14))
+                        .foregroundColor(Color.palBad)
+                    Text("已勾选 \(selectedCount) 个 · \(fmtBytes(selectedSize))")
                         .font(.system(size: 13, weight: .medium))
                         .lineLimit(1)
                     Spacer()
-                    Button(deleting ? "删除中…" : "删除所选") {
-                        confirming = true
-                    }
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 9)
-                    .background(Capsule().fill(deleting ? Color.palBad.opacity(0.5) : Color.palBad))
-                    .disabled(deleting)
+                    Text("右上角「删除」移入回收站")
+                        .font(.system(size: 11))
+                        .foregroundColor(Color.palMuted)
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
@@ -1002,7 +1010,12 @@ struct DupShowDetailView: View {
         } message: {
             Text("文件将移入百度网盘回收站，可在回收站中恢复。")
         }
-        .onAppear { preselectJunk() }
+        .onAppear {
+            if eps.isEmpty {
+                eps = show.eps ?? []
+                preselect()
+            }
+        }
     }
 
     private func row(_ f: DupFile) -> some View {
@@ -1052,10 +1065,15 @@ struct DupShowDetailView: View {
         .listRowBackground(selected.contains(path) ? Color.palBad.opacity(0.06) : Color.clear)
     }
 
-    /// 疑似转存副本（06(1).mp4 这类）默认帮用户勾上，其余由用户自己判断
-    private func preselectJunk() {
-        for f in epsFiles where f.junk == true {
-            if let p = f.path { selected.insert(p) }
+    /// 默认勾选：每一集保留体积最大的一份不勾，其余全部勾上等删
+    private func preselect() {
+        selected.removeAll()
+        for ep in eps {
+            let files = (ep.files ?? []).sorted { ($0.size ?? 0) > ($1.size ?? 0) }
+            guard files.count > 1 else { continue }
+            for f in files.dropFirst() {
+                if let p = f.path { selected.insert(p) }
+            }
         }
     }
 
@@ -1071,12 +1089,21 @@ struct DupShowDetailView: View {
             if !ok.isEmpty {
                 showToast("已移入回收站 \(ok.count) 个文件" + (fail.isEmpty ? "" : "，\(fail.count) 个失败"))
             }
-            if !fail.isEmpty {
-                selected = Set(fail)
-                showToast("\(fail.count) 个文件删除失败，请稍后重试")
-            } else {
-                selected.removeAll()
+            if !ok.isEmpty {
+                let gone = Set(ok)
+                eps = eps.map { ep -> DupEp in
+                    var e = ep
+                    e.files = (e.files ?? []).filter { !gone.contains($0.path ?? "") }
+                    return e
+                }.filter { ($0.files ?? []).count > 1 }
+                if eps.isEmpty {
+                    showToast("清理完成，这部剧没有重复集了")
+                }
             }
+            if !fail.isEmpty {
+                showToast("\(fail.count) 个文件删除失败，请稍后重试")
+            }
+            preselect()
         } catch {
             showToast("删除失败：\(error.localizedDescription)")
         }
