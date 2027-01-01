@@ -927,6 +927,7 @@ struct DupScanSheet: View {
 
 /// 单部剧的重复集明细：每集一个分组，勾选要删的文件后移入回收站
 struct DupShowDetailView: View {
+    @EnvironmentObject var app: AppState
     let show: DupShow
     var showToast: (String) -> Void
 
@@ -1035,7 +1036,7 @@ struct DupShowDetailView: View {
                         if let sub = f.sub, !sub.isEmpty {
                             Text(sub)
                                 .font(.system(size: 11))
-                                .foregroundColor(Color.palAccent)
+                                .foregroundColor(Color.palBlue)
                                 .lineLimit(1)
                         }
                         Text(fmtBytes(f.size ?? 0))
