@@ -448,9 +448,15 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPicture
     }
 
     func stop() {
+        // 关闭播放页/切集都会走这里。必须把「想播」的意图一并清掉：
+        // 静默恢复链路（error 回调 / 延迟重试 / 卡死检测）全部用 wantPlay 判断，
+        // 只停内核不清意图，排队的重试会在页面已退出后重建播放器继续出声。
+        wantPlay = false
         stopTicker()
         cleanupStaging(restoreOriginal: true)
         player.stop()
+        isPlaying = false
+        buffering = false
         if pipActive { pipController?.stopPictureInPicture() }
     }
 
@@ -497,6 +503,9 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPicture
     }
 
     private func handlePlaybackError(force: Bool = false) {
+        // 播放页已关闭（stop 清了 wantPlay）或用户暂停时，任何排队到主线程的
+        // error/死状态回调都不许再触发重建播放器，否则退回列表页后声音会接着放
+        guard wantPlay else { return }
         if stagedCandidate != nil {
             retryStagedCandidate()
             return
