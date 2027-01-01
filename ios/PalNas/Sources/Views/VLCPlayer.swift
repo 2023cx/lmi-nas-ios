@@ -840,8 +840,9 @@ struct VLCPlayerScreen: View {
     }
 
     private var subtitleLine: String {
+        // 主标题现在已经是「剧名 第 N 集」，这里只补分辨率和总集数
         guard let ep = currentEpisode else { return "" }
-        var bits = [episodeLabel(ep)]
+        var bits: [String] = []
         if let h = ep.h, h > 0 { bits.append("\(h)P") }
         if episodes.count > 1 { bits.append("共 \(episodes.count) 集") }
         return bits.joined(separator: " · ")

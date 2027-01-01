@@ -1183,7 +1183,29 @@ struct PlayerView: View {
             if ea != eb { return ea < eb }
             return a.id < b.id
         }
-        await MainActor.run { episodes = sorted }
+        await MainActor.run {
+            episodes = sorted
+            if let cur = sorted.first(where: { $0.id == currentId }) {
+                let ct = composeTitle(cur)
+                if !ct.isEmpty { currentTitle = ct }
+            }
+        }
+    }
+
+    /// 播放器左上角标题：剧名 + 标准化集数（「第 N 集」），不再显示文件名
+    private func composeTitle(_ e: VideoCard) -> String {
+        let base = seriesTitle.isEmpty
+            ? (e.series ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            : seriesTitle
+        let n = e.episode ?? 0
+        if n > 0 {
+            let se = e.season ?? 1
+            let label = se > 1 ? "第\(se)季 第\(n)集" : "第\(n)集"
+            return base.isEmpty ? label : base + " " + label
+        }
+        let t = (e.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if base.isEmpty || base == t { return t.isEmpty ? base : t }
+        return t.isEmpty ? base : base + " " + t
     }
 
     private func neighborEpisode(_ delta: Int) -> VideoCard? {
@@ -1207,8 +1229,8 @@ struct PlayerView: View {
             // 进度上报不阻塞切集，后台写回即可
             Task { try? await api.savePlay(id: oldId, position: cur, duration: tot) }
         }
-        let t = (ep.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        currentTitle = t.isEmpty ? seriesTitle : t
+        let ct = composeTitle(ep)
+        if !ct.isEmpty { currentTitle = ct }
         let oldVlc = vlc
         oldVlc.prepareForSwitch()
         Task { @MainActor in
