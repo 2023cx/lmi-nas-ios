@@ -858,20 +858,24 @@ private struct PanGlassBackdrop: View {
                 Color(red: 0.90, green: 0.98, blue: 0.99)
             ], startPoint: .topLeading, endPoint: .bottomTrailing)
                 .ignoresSafeArea()
+            // 用径向渐变模拟原来的模糊光斑：边缘自然淡出，不需要每帧跑 90pt 的高斯模糊，
+            // 列表滚动时 GPU 负载大幅下降
             Circle()
-                .fill(Color.palBlue.opacity(0.20))
+                .fill(RadialGradient(colors: [Color.palBlue.opacity(0.20), Color.palBlue.opacity(0.0)],
+                                     center: .center, startRadius: 2, endRadius: 165))
                 .frame(width: 330, height: 330)
-                .blur(radius: 90)
                 .offset(x: -130, y: -290)
             Circle()
-                .fill(Color(red: 0.55, green: 0.44, blue: 0.98).opacity(0.15))
+                .fill(RadialGradient(colors: [Color(red: 0.55, green: 0.44, blue: 0.98).opacity(0.15),
+                                              Color(red: 0.55, green: 0.44, blue: 0.98).opacity(0.0)],
+                                     center: .center, startRadius: 2, endRadius: 150))
                 .frame(width: 300, height: 300)
-                .blur(radius: 95)
                 .offset(x: 150, y: 140)
             Circle()
-                .fill(Color(red: 0.18, green: 0.78, blue: 0.88).opacity(0.13))
+                .fill(RadialGradient(colors: [Color(red: 0.18, green: 0.78, blue: 0.88).opacity(0.13),
+                                              Color(red: 0.18, green: 0.78, blue: 0.88).opacity(0.0)],
+                                     center: .center, startRadius: 2, endRadius: 130))
                 .frame(width: 260, height: 260)
-                .blur(radius: 90)
                 .offset(x: -110, y: 390)
         }
     }
@@ -884,10 +888,11 @@ private struct PanGlassCardModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .padding(padding)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+            // ultraThinMaterial 是实时模糊材质，长列表滚动时每帧采样开销极大；
+            // 换成不透明浅色底，观感几乎一致，帧率恢复正常
             .background(
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .fill(Color.white.opacity(0.30))
+                    .fill(Color.white.opacity(0.86))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
@@ -897,8 +902,6 @@ private struct PanGlassCardModifier: ViewModifier {
                         lineWidth: 1
                     )
             )
-            .shadow(color: Color(red: 0.16, green: 0.25, blue: 0.45).opacity(0.10),
-                    radius: 20, x: 0, y: 10)
     }
 }
 
@@ -984,7 +987,7 @@ struct PanAutoTaskListSheet: View {
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundColor(Color.palBlue)
                             .frame(width: 32, height: 32)
-                            .background(.ultraThinMaterial, in: Circle())
+                            .background(Color.white.opacity(0.72), in: Circle())
                             .overlay(Circle().stroke(Color.white.opacity(0.8), lineWidth: 0.8))
                     }
                     .disabled(loading)
