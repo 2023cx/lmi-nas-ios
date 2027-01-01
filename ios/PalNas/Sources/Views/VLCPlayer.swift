@@ -496,16 +496,17 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPicture
         ticker = nil
     }
 
-    private func handlePlaybackError() {
+    private func handlePlaybackError(force: Bool = false) {
         if stagedCandidate != nil {
             retryStagedCandidate()
             return
         }
         // VLC 的 error 不再弹错误页，改为分级静默恢复：
         // 前两次重建干净的播放器；连续失败到第 2 次起做整条链路刷新（重开本机代理监听、换新端口/地址）。
+        // force：既不报 error 也不再推进的死状态（息屏回来后常见），由 stall 检测触发。
         guard wantPlay, let url = currentURL, !retrying else { return }
         // 旧播放器排队到主线程的 error 回调不能误伤刚启动的新播放器
-        guard player.state == .error else { return }
+        guard force || player.state == .error else { return }
         retrying = true
         retryCount += 1
         let attempt = retryCount
@@ -637,6 +638,8 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPicture
             // 重试/重建时我们自己 stop 旧管线也会回 .stopped，不能借此把加载圈关掉，
             // 否则每次重试加载圈都会闪一下。只在确实不需要播放时才收圈。
             if stagedCandidate == nil, !wantPlay { buffering = false }
+            // 播放意图还在内核却自己停了（息屏/切后台回来后常见）：立刻走恢复，别干转圈
+            if stagedCandidate == nil, wantPlay, !retrying { handlePlaybackError(force: true) }
             return
         default:
             break
@@ -645,6 +648,11 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPicture
         // 真卡住：时间 1.2 秒没动，且内核认为还在播，才重新出圈；离屏预热期间不弹圈
         if stagedCandidate == nil, wantPlay, playing, Date().timeIntervalSince(lastAdvance) > 1.2 {
             if !buffering { buffering = true }
+        }
+        // 息屏/切后台回来后，VLC 可能既不报 error 也不再推进，只表现为无限转圈：
+        // 播放意图还在但 8 秒毫无进展时，主动进入失败恢复（重建播放器 / 整链路刷新）。
+        if stagedCandidate == nil, wantPlay, !retrying, Date().timeIntervalSince(lastAdvance) > 8.0 {
+            handlePlaybackError(force: true)
         }
     }
 }
