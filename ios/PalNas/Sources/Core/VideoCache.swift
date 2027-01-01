@@ -375,6 +375,16 @@ final class VideoCacheManager: ObservableObject {
         proxy.start { [weak self] port in
             self?.setPort(port)
         }
+        proxy.onFailure = { [weak self] in
+            guard let self else { return }
+            self.portLock.lock()
+            self.proxyPort = nil
+            self.portFailed = false
+            self.portLock.unlock()
+            self.proxy.restart { [weak self] port in
+                self?.setPort(port)
+            }
+        }
     }
 
     /// 播放地址：统一走本机代理，代理边给 VLC 喂数据边写入缓存，不再额外下载
@@ -392,6 +402,28 @@ final class VideoCacheManager: ObservableObject {
             } else if s.cachedBytes > 0, s.total > 0 {
                 states[id] = .partial(progress: Double(s.cachedBytes) / Double(s.total))
             }
+        }
+        return local
+    }
+
+    /// 连续播放失败后的整条链路恢复：重建本机代理监听（换新端口、断开卡住的旧连接），
+    /// 重新绑定该集的远端地址并返回新的本地播放地址；代理实在起不来就退回 NAS 直连地址。
+    @MainActor
+    func recoverPlaybackURL(for id: Int, remote: URL) async -> URL {
+        proxy.setRemote(id: id, remote: remote)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            portLock.lock()
+            proxyPort = nil
+            portFailed = false
+            portLock.unlock()
+            proxy.restart { [weak self] port in
+                self?.setPort(port)
+                cont.resume()
+            }
+        }
+        guard let port = await waitForPort(),
+              let local = URL(string: "http://127.0.0.1:\(port)/video/\(id)") else {
+            return remote
         }
         return local
     }

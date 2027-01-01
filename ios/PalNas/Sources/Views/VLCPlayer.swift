@@ -68,6 +68,9 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPicture
     private var currentURL: URL?
     private var retryCount = 0
     private var retrying = false
+    /// 连续失败时交给外部做整条链路恢复：重建本机代理监听、重新绑定/获取播放地址。
+    /// 只重建 VLCMediaPlayer 无法从“本地代理端口已失效/连接卡死”里恢复。
+    var refreshPlaybackURL: (@MainActor () async -> URL?)?
     /// VLC 的 drawable 是弱引用；切集时每次新建 controller 与画布，
     /// 这里仍保留当前画布并在每次 open 时重新绑定，覆盖首次进入画布晚于 onAppear 的情况。
     private weak var drawableView: UIView?
@@ -498,33 +501,56 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPicture
             retryStagedCandidate()
             return
         }
-        // VLC 在 HTTP 起播阶段偶发直接报 error（0:00/0:00），其实是误报；
-        // 不再弹「内置播放器打不开这条片子」，改为静默重试：每次都重建一个干净的 VLCMediaPlayer 从当前进度重新起播。
+        // VLC 的 error 不再弹错误页，改为分级静默恢复：
+        // 前两次重建干净的播放器；连续失败到第 2 次起做整条链路刷新（重开本机代理监听、换新端口/地址）。
         guard wantPlay, let url = currentURL, !retrying else { return }
+        // 旧播放器排队到主线程的 error 回调不能误伤刚启动的新播放器
+        guard player.state == .error else { return }
         retrying = true
         retryCount += 1
+        let attempt = retryCount
         let resume = max(current, lastTime, 0)
         stopTicker()
         buffering = true
         failed = nil
-        let delay = min(2.0, 0.4 + 0.3 * Double(min(retryCount, 5)))
+        let delay = min(2.0, 0.35 + 0.25 * Double(min(attempt, 6)))
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-            guard let self, self.wantPlay else {
-                self?.retrying = false
+            guard let self else { return }
+            guard self.wantPlay else {
+                self.retrying = false
                 return
             }
-            self.retrying = false
-            if self.retryCount > 1 || self.player.state == .error {
-                let old = self.player
-                old.delegate = nil
-                old.stop()
-                let fresh = VLCMediaPlayer()
-                self.player = fresh
-                if let v = self.drawableView { fresh.drawable = v }
-                fresh.delegate = self
+            let needChainRecover = attempt >= 2 && (attempt == 2 || attempt % 3 == 2)
+            if needChainRecover, let resolve = self.refreshPlaybackURL {
+                Task { @MainActor [weak self] in
+                    let fresh = await resolve()
+                    guard let self else { return }
+                    guard self.wantPlay else {
+                        self.retrying = false
+                        return
+                    }
+                    self.retrying = false
+                    let next = fresh ?? url
+                    self.currentURL = next
+                    self.rebuildPlayerAndStart(url: next, at: resume)
+                }
+            } else {
+                self.retrying = false
+                self.rebuildPlayerAndStart(url: url, at: resume)
             }
-            self.start(url, at: resume)
         }
+    }
+
+    /// 彻底丢掉旧播放器，新建一个干净的 VLCMediaPlayer 再从指定进度起播
+    private func rebuildPlayerAndStart(url: URL, at resume: Double) {
+        let old = player
+        old.delegate = nil
+        old.stop()
+        let fresh = VLCMediaPlayer()
+        player = fresh
+        if let v = drawableView { fresh.drawable = v }
+        fresh.delegate = self
+        start(url, at: resume)
     }
 
     private func tick() {
@@ -587,6 +613,7 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPicture
                 lastTime = c
                 lastAdvance = Date()
                 if buffering { buffering = false }
+                if retryCount > 0 { retryCount = 0 }
             }
 
             current = max(0, c)
@@ -607,8 +634,9 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPicture
             }
             return
         case .stopped:
-            // 播完 / 被停掉：收圈，别假装还在加载
-            if stagedCandidate == nil, wantPlay { buffering = false }
+            // 重试/重建时我们自己 stop 旧管线也会回 .stopped，不能借此把加载圈关掉，
+            // 否则每次重试加载圈都会闪一下。只在确实不需要播放时才收圈。
+            if stagedCandidate == nil, !wantPlay { buffering = false }
             return
         default:
             break
@@ -629,7 +657,7 @@ extension VLCPlayerController: VLCMediaPlayerDelegate {
             case .error:
                 if self.stagedCandidate != nil {
                     self.retryStagedCandidate()
-                } else {
+                } else if self.player.state == .error {
                     self.handlePlaybackError()
                 }
             case .playing:
@@ -637,8 +665,10 @@ extension VLCPlayerController: VLCMediaPlayerDelegate {
                 if self.stagedCandidate == nil { self.buffering = false }
                 self.refreshTextTracks()
             case .paused:
-                // 离屏预热时旧管线被冻结的 paused 回调不能把当前播放状态清掉
+                // 离屏预热时旧管线被冻结的 paused 回调不能把当前播放状态清掉；
+                // 已经换掉/重启的旧播放器排队回调也不能把新播放器的 wantPlay 清掉
                 if self.stagedCandidate != nil { return }
+                guard self.player.state == .paused else { return }
                 self.isPlaying = false
                 self.wantPlay = false
                 self.buffering = false

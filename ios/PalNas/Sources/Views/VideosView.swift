@@ -1139,6 +1139,7 @@ struct PlayerView: View {
             playbackURL = nil
             return
         }
+        configureRefresh(vlc, for: targetId)
         let url = await VideoCacheManager.shared.playbackURL(for: targetId, remote: remote)
         guard !Task.isCancelled, currentId == targetId else { return }
         playbackURL = url
@@ -1218,12 +1219,23 @@ struct PlayerView: View {
             oldVlc.stop()
             let fresh = VLCPlayerController()
             fresh.startAt = pos
+            configureRefresh(fresh, for: ep.id)
             vlc = fresh
             resumeAt = pos
             resumeLoadedFor = ep.id
             preparedPlaybackFor = ep.id
             currentId = ep.id
             playbackURL = newURL   // 连同 .id(currentId) 一起换新控制器与画布，避免复用旧播放器残留 error/画布状态
+        }
+    }
+
+    /// 连续失败时给 VLC 控制器一个整链路恢复入口：重建本机代理监听并重新拿该集播放地址
+    @MainActor
+    private func configureRefresh(_ controller: VLCPlayerController, for vid: Int) {
+        let api = app.api
+        controller.refreshPlaybackURL = { @MainActor in
+            guard let api, let remote = api.mediaURL(vid) else { return nil }
+            return await VideoCacheManager.shared.recoverPlaybackURL(for: vid, remote: remote)
         }
     }
 

@@ -12,6 +12,8 @@ final class LocalVideoProxy {
     private let remoteLock = NSLock()
     private var started = false
     var onState: ((Int, Int64, Int64, Bool) -> Void)?
+    /// 监听器在就绪后失效（切后台/锁屏被系统回收等）时回调，交给 VideoCacheManager 清端口并重建
+    var onFailure: (() -> Void)?
 
     init(store: VideoCacheStore) {
         self.store = store
@@ -42,7 +44,8 @@ final class LocalVideoProxy {
                 let l = try NWListener(using: params)
                 self.listener = l
                 var reported = false
-                l.stateUpdateHandler = { state in
+                l.stateUpdateHandler = { [weak self, weak l] state in
+                    guard let self, let l else { return }
                     switch state {
                     case .ready:
                         if !reported {
@@ -50,9 +53,16 @@ final class LocalVideoProxy {
                             completion(l.port?.rawValue)
                         }
                     case .failed, .cancelled:
-                        if !reported {
-                            reported = true
-                            completion(nil)
+                        self.queue.async {
+                            guard self.listener === l else { return }
+                            self.listener = nil
+                            self.started = false
+                            if !reported {
+                                reported = true
+                                completion(nil)
+                            } else {
+                                self.onFailure?()
+                            }
                         }
                     default:
                         break
@@ -65,6 +75,21 @@ final class LocalVideoProxy {
             } catch {
                 completion(nil)
             }
+        }
+    }
+
+    /// 重建监听器：先丢掉旧监听和旧连接，再重新绑定端口。用于后台恢复/连续播放失败后的整链路恢复。
+    func restart(completion: @escaping (UInt16?) -> Void) {
+        queue.async {
+            let old = self.listener
+            self.listener = nil
+            old?.stateUpdateHandler = nil
+            old?.cancel()
+            let all = Array(self.connections.values)
+            self.connections.removeAll()
+            for c in all { c.abort() }
+            self.started = false
+            self.start(completion: completion)
         }
     }
 
@@ -322,18 +347,27 @@ private final class ProxyConnection: NSObject, URLSessionDataDelegate {
         Task { [weak self] in
             var len: Int64 = 0
             var ct = "video/mp4"
+            var ok = false
             do {
                 let (_, resp) = try await URLSession.shared.data(for: req)
-                if let http = resp as? HTTPURLResponse {
+                if let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) {
                     ct = http.value(forHTTPHeaderField: "Content-Type") ?? ct
-                    if http.expectedContentLength > 0 { len = http.expectedContentLength }
+                    if http.expectedContentLength > 0 {
+                        len = http.expectedContentLength
+                        ok = true
+                    }
                 }
             } catch {}
             self?.queue.async {
                 guard let self, !self.finished else { return }
-                self.sendResponseHeaders(status: 200, contentType: ct,
-                                         contentLength: len, contentRange: nil)
-                self.finish()
+                if ok {
+                    self.sendResponseHeaders(status: 200, contentType: ct,
+                                             contentLength: len, contentRange: nil)
+                    self.finish()
+                } else {
+                    // 不能回 Content-Length: 0，VLC 会直接判定片子打不开；明确回 502 让它走失败恢复
+                    self.sendError(502, "Bad Gateway")
+                }
             }
         }
     }
@@ -440,11 +474,20 @@ private final class ProxyConnection: NSObject, URLSessionDataDelegate {
         }
     }
 
+    private func failUpstream(status: Int = 502, _ reason: String = "Bad Gateway") {
+        if headersSent || !sendUnknownHeaders {
+            finish()
+        } else {
+            sendUnknownHeaders = false
+            sendError(status, reason)
+        }
+    }
+
     private func handleUpstreamResponse(_ response: URLResponse) {
         guard !finished else { return }
-        guard let http = response as? HTTPURLResponse else { finish(); return }
+        guard let http = response as? HTTPURLResponse else { failUpstream(); return }
         let status = http.statusCode
-        guard (200..<300).contains(status) else { finish(); return }
+        guard (200..<300).contains(status) else { failUpstream(); return }
 
         let ct = http.value(forHTTPHeaderField: "Content-Type")
             ?? store.snapshot(id: mediaId)?.contentType ?? "video/mp4"
@@ -466,7 +509,7 @@ private final class ProxyConnection: NSObject, URLSessionDataDelegate {
             }
             upEnd = upTotal > 0 ? upTotal - 1 : 0
         }
-        guard upTotal > 0 else { finish(); return }
+        guard upTotal > 0 else { failUpstream(); return }
         total = upTotal
 
         if sendUnknownHeaders {
@@ -541,6 +584,12 @@ private final class ProxyConnection: NSObject, URLSessionDataDelegate {
 
     private func handleUpstreamComplete(_ error: Error?) {
         guard !finished else { return }
+        if error != nil, !headersSent, sendUnknownHeaders {
+            // 上游还没回响应头就出错：明确回 502，别让 VLC 收到空连接后只报一句“打不开”
+            sendUnknownHeaders = false
+            sendError(502, "Bad Gateway")
+            return
+        }
         upstreamDone = true
         store.flush(id: mediaId)
         if pending.isEmpty && !sending {
