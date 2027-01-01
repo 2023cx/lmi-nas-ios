@@ -50,7 +50,7 @@ extension VideoCard {
 }
 
 enum CinemaTab: String, CaseIterable {
-    case discover = "最新上映", library = "片库", movies = "电影", shows = "剧集", saved = "想看"
+    case discover = "最新上映", library = "片库", movies = "电影", shows = "剧集"
 }
 
 enum CinemaSort: String, CaseIterable {
@@ -132,12 +132,11 @@ struct CinemaIndex {
     }
 
     /// 当前页签下实际出现过的分类（按部数从多到少），用于片库顶部分类条
-    func categories(tab: CinemaTab, savedKeys: Set<String>) -> [String] {
+    func categories(tab: CinemaTab) -> [String] {
         var frequency: [String: Int] = [:]
         for card in cards {
             if tab == .movies && card.isShow { continue }
             if tab == .shows && !card.isShow { continue }
-            if tab == .saved && !savedKeys.contains(card.watchKey) { continue }
             for genre in Set(tags[card.id] ?? []) { frequency[genre, default: 0] += 1 }
         }
         return frequency.keys.sorted { a, b in
@@ -146,12 +145,11 @@ struct CinemaIndex {
         }
     }
 
-    func results(tab: CinemaTab, query: String, filter: CinemaFilter, saved: Set<String>, progress: [String: PlayHistory]) -> [VideoCard] {
+    func results(tab: CinemaTab, query: String, filter: CinemaFilter, progress: [String: PlayHistory]) -> [VideoCard] {
         let terms = query.lowercased().split(whereSeparator: { $0.isWhitespace }).map(String.init)
         let matches = cards.filter { card in
             if tab == .movies && card.isShow { return false }
             if tab == .shows && !card.isShow { return false }
-            if tab == .saved && !saved.contains(card.watchKey) { return false }
             if filter.year > 0 && filter.year != card.year { return false }
             if filter.minimum > 0 && (card.rating ?? 0) < Double(filter.minimum) { return false }
             if !filter.quality.isEmpty && card.quality != filter.quality { return false }

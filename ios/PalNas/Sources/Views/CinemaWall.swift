@@ -1,6 +1,5 @@
 import SwiftUI
 import Combine
-import CryptoKit
 
 private enum CinemaPalette {
     static let ink = Color(red: 0.042, green: 0.052, blue: 0.084)
@@ -10,36 +9,12 @@ private enum CinemaPalette {
     static let ice = Color(red: 0.49, green: 0.82, blue: 1)
 }
 
-private final class CinemaShelf: ObservableObject {
-    @Published private(set) var keys = Set<String>()
-    private var storageKey: String?
-    func attach(_ server: ServerConfig) {
-        let scope = "\(server.host.lowercased()):\(server.videoPort)/\(server.user)"
-        let key = "cinema.watch.v1." + digest(scope)
-        guard storageKey != key else { return }
-        storageKey = key
-        keys = Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
-    }
-    private func digest(_ text: String) -> String {
-        SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
-    }
-    func contains(_ card: VideoCard) -> Bool { keys.contains(digest(card.watchKey)) }
-    func toggle(_ card: VideoCard) {
-        guard let storageKey else { return }
-        let key = digest(card.watchKey)
-        if !keys.insert(key).inserted { keys.remove(key) }
-        UserDefaults.standard.set(Array(keys), forKey: storageKey)
-    }
-}
-
 struct VideosView: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.horizontalSizeClass) private var sizeClass
-    @StateObject private var shelf = CinemaShelf()
     @StateObject private var scanWatcher = ScanWatcher()
     @State private var index = CinemaIndex()
     @State private var results: [VideoCard] = []
-    @State private var saved: [VideoCard] = []
     @State private var resume: [String: PlayHistory] = [:]
     @State private var history: [PlayHistory] = []
     @State private var roots: [String] = []
@@ -84,13 +59,6 @@ struct VideosView: View {
                 .navigationDestination(isPresented: Binding(get: { destination != nil }, set: { if !$0 { destination = nil } })) {
                     if let card = destination {
                         SeriesView(title: card.wallTitle, fallback: card)
-                            .toolbar {
-                                ToolbarItem(placement: .navigationBarTrailing) {
-                                    Button { shelf.toggle(card) } label: {
-                                        Image(systemName: shelf.contains(card) ? "bookmark.fill" : "bookmark").foregroundColor(.white)
-                                    }.accessibilityLabel(shelf.contains(card) ? "移出想看" : "加入想看")
-                                }
-                            }
                     }
                 }
                 .sheet(isPresented: $showSettings, onDismiss: { Task { await load() } }) {
@@ -118,15 +86,13 @@ struct VideosView: View {
                     if activeServer != server {
                         activeServer = server
                         loadToken = UUID(); historyToken = UUID(); scanWatcher.stop()
-                        index = CinemaIndex(); saved = []; results = []; history = []; resume = [:]
+                        index = CinemaIndex(); results = []; history = []; resume = [:]
                         roots = []; source = "local"; panDir = ""
                         loaded = false; error = nil; open(.discover)
                     }
-                    shelf.attach(server)
                     scanWatcher.onFinished = { Task { await load() } }
                     if !loaded { await load() } else { await loadHistory() }
                 }
-                .onChange(of: shelf.keys) { _ in rebuildSaved() }
                 .onChange(of: tab) { _ in updateResults() }
                 .onChange(of: filter) { _ in updateResults() }
                 .onChange(of: query) { _ in updateResults() }
@@ -180,14 +146,15 @@ struct VideosView: View {
                             catalog
                         }
                     } header: {
-                        // 顶部导航固定：往下翻多久都能直接点「片库/电影/剧集/想看」切页，
-                        // 不用先滚回最顶上。底色和页面一致，内容从它下面滑过去。
+                        // 顶部导航固定：往下翻多久都能直接点「片库/电影/剧集」切页，
+                        // 不用先滚回最顶上。先 padding 再铺底色，保证上下边距也在
+                        // 深色底里，海报不会从导航条边缘的缝里透出来。
                         tabs
                             .id("cinema-top")
                             .frame(maxWidth: .infinity)
-                            .background(CinemaPalette.ink)
                             .padding(.top, 5)
                             .padding(.bottom, 2)
+                            .background(CinemaPalette.ink)
                     }
                 }.padding(.bottom, 30)
             }
@@ -296,7 +263,7 @@ struct VideosView: View {
     }
 
     @ViewBuilder private var discovery: some View {
-        CinemaSpotlight(cards: index.featured, resume: resume, shelf: shelf,
+        CinemaSpotlight(cards: index.featured, resume: resume,
                         enabled: rotate && destination == nil && playing == nil && !showSettings && !showFilters,
                         details: { destination = $0 }, play: { play($0) })
             .padding(.horizontal, 15)
@@ -379,7 +346,7 @@ struct VideosView: View {
             } label: { Image(systemName: listMode ? "list.bullet" : "square.grid.2x2").frame(width: 36, height: 36) }
                 .foregroundColor(.white).accessibilityLabel("切换海报布局")
         }.padding(.horizontal, 16)
-        let categories = index.categories(tab: tab, savedKeys: Set(saved.map(\.watchKey)))
+        let categories = index.categories(tab: tab)
         if !categories.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
@@ -400,8 +367,8 @@ struct VideosView: View {
         }
         if results.isEmpty {
             VStack(spacing: 12) {
-                Image(systemName: tab == .saved ? "bookmark" : "magnifyingglass").font(.largeTitle)
-                Text(tab == .saved && saved.isEmpty ? "长按海报或点书签，加入本机想看片单" : "没有符合条件的影片")
+                Image(systemName: "magnifyingglass").font(.largeTitle)
+                Text("没有符合条件的影片")
                     .font(.subheadline).multilineTextAlignment(.center)
                 Button("查看全部影片") { open(.library) }.foregroundColor(CinemaPalette.ice)
             }.foregroundColor(CinemaPalette.muted).frame(maxWidth: .infinity).padding(.vertical, 58)
@@ -427,14 +394,12 @@ struct VideosView: View {
     }
 
     private func tile(_ card: VideoCard, rank: Int? = nil, detailed: Bool = false) -> some View {
-        let marked = shelf.contains(card)
         let record = resume[card.watchKey]
         return Button { destination = card } label: {
-            CinemaTile(card: card, rank: rank, detailed: detailed, marked: marked, record: record)
+            CinemaTile(card: card, rank: rank, detailed: detailed, record: record)
         }.buttonStyle(CardButtonStyle())
             .contextMenu {
                 Button { play(card) } label: { Label(playLabel(card, record), systemImage: "play.fill") }
-                Button { shelf.toggle(card) } label: { Label(marked ? "移出想看" : "加入想看", systemImage: marked ? "bookmark.slash" : "bookmark") }
                 Button { destination = card } label: { Label("影片详情与刮削", systemImage: "info.circle") }
                 if let genre = card.tags.first {
                     Button { open(.library, genre: genre) } label: { Label("更多\(genre)作品", systemImage: "rectangle.stack") }
@@ -455,11 +420,7 @@ struct VideosView: View {
     }
     private func pickRandom() { destination = (discover ? index.cards : results).randomElement() }
     private func updateResults() {
-        results = index.results(tab: tab, query: query, filter: filter, saved: Set(saved.map(\.watchKey)), progress: resume)
-    }
-    private func rebuildSaved() {
-        saved = index.cards.filter { shelf.contains($0) }
-        updateResults()
+        results = index.results(tab: tab, query: query, filter: filter, progress: resume)
     }
     @MainActor private func load() async {
         guard let api = app.api else { return }
@@ -474,7 +435,7 @@ struct VideosView: View {
             source = list.source == "pan" ? "pan" : "local"
             panDir = list.pan_dir ?? ""
             loaded = true; error = nil; scanWatcher.attach(api)
-            resume = index.resumeIndex(history); rebuildSaved()
+            resume = index.resumeIndex(history); updateResults()
             await loadHistory()
         } catch {
             if loadToken == token && !Task.isCancelled { self.error = error.localizedDescription }
@@ -521,7 +482,6 @@ private struct CinemaTile: View {
     let card: VideoCard
     let rank: Int?
     let detailed: Bool
-    let marked: Bool
     let record: PlayHistory?
     private var meta: String { [card.yearLabel, card.formatLabel].compactMap { $0 }.joined(separator: " · ") }
     var body: some View {
@@ -556,9 +516,6 @@ private struct CinemaTile: View {
                         .padding(.horizontal, 6).padding(.vertical, 4).background(.black.opacity(0.68), in: Capsule()).padding(6)
                 }
             }
-            .overlay(alignment: .topTrailing) {
-                if marked { Image(systemName: "bookmark.fill").foregroundColor(CinemaPalette.ice).shadow(radius: 3).padding(7) }
-            }
             .overlay(alignment: .bottomLeading) {
                 if let rank {
                     Text(String(format: "%02d", rank)).italic().font(.system(size: 33, weight: .black, design: .rounded))
@@ -588,7 +545,6 @@ private struct CinemaSpotlight: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     let cards: [VideoCard]
     let resume: [String: PlayHistory]
-    @ObservedObject var shelf: CinemaShelf
     let enabled: Bool
     let details: (VideoCard) -> Void
     let play: (VideoCard) -> Void
@@ -624,7 +580,6 @@ private struct CinemaSpotlight: View {
         }
     }
     private func slide(_ card: VideoCard) -> some View {
-        let marked = shelf.contains(card)
         let meta = [card.yearLabel, card.isShow ? "剧集" : card.quality, card.tags.prefix(2).joined(separator: " / "), card.formatLabel]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "  ·  ")
         return ZStack(alignment: .bottomLeading) {
@@ -659,10 +614,6 @@ private struct CinemaSpotlight: View {
                     Button { play(card) } label: {
                         Label(playLabel(card, resume[card.watchKey]), systemImage: "play.fill")
                             .padding(.horizontal, 18).frame(height: 40).foregroundColor(CinemaPalette.ink).background(Color.white, in: Capsule())
-                    }
-                    Button { shelf.toggle(card) } label: {
-                        Label(marked ? "已想看" : "想看", systemImage: marked ? "bookmark.fill" : "plus")
-                            .padding(.horizontal, 14).frame(height: 40).background(.white.opacity(0.16), in: Capsule())
                     }
                     Spacer(minLength: 0)
                     Button { details(card) } label: { Image(systemName: "info.circle").font(.title2).frame(width: 40, height: 44) }.accessibilityLabel("详情")
