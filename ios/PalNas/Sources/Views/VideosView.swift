@@ -1061,6 +1061,9 @@ struct PlayerView: View {
     @State private var seriesTitle = ""
     /// 当前播放地址：有完整缓存时是本地文件 URL，否则是 NAS 流地址（同时后台开始缓存）
     @State private var playbackURL: URL?
+    /// 已经为哪一集取过续播位置 / 准备好播放地址，避免重复请求和打开时 startAt 还没就绪
+    @State private var resumeLoadedFor: Int?
+    @State private var preparedPlaybackFor: Int?
 
     init(id: Int, title: String) {
         self.id = id
@@ -1118,23 +1121,32 @@ struct PlayerView: View {
         }
     }
 
-    /// 切到有完整缓存的视频就直接打开本地文件；没缓存就走 NAS，同时后台边播边缓存
+    /// 切到有完整缓存的视频就直接打开本地文件；没缓存就走 NAS，同时后台边播边缓存。
+    /// 续播位置必须先于 playbackURL 赋好，否则 VLCPlayerScreen 会先以 startAt=0 起播，
+    /// 之后 playLoop 再设置 startAt 已经来不及，表现为从「继续观看」点进去从头播。
     @MainActor
     private func preparePlaybackURL() async {
-        guard let api = app.api, let remote = api.mediaURL(currentId) else {
+        let targetId = currentId
+        if preparedPlaybackFor == targetId, playbackURL != nil { return }
+        if resumeLoadedFor != targetId {
+            let pos = await resumeTime(for: targetId)
+            guard !Task.isCancelled, currentId == targetId else { return }
+            vlc.startAt = pos
+            resumeAt = pos
+            resumeLoadedFor = targetId
+        }
+        guard let api = app.api, let remote = api.mediaURL(targetId) else {
             playbackURL = nil
             return
         }
-        playbackURL = await VideoCacheManager.shared.playbackURL(for: currentId, remote: remote)
+        let url = await VideoCacheManager.shared.playbackURL(for: targetId, remote: remote)
+        guard !Task.isCancelled, currentId == targetId else { return }
+        playbackURL = url
+        preparedPlaybackFor = targetId
     }
 
-    /// 打开时取上次的播放位置 + 剧集列表；之后每 10 秒上报一次进度（写进播放记录）
+    /// 打开时加载剧集列表；之后每 10 秒上报一次进度（写进播放记录）
     private func playLoop() async {
-        let pos = await resumeTime(for: id)
-        if pos > 0 {
-            vlc.startAt = pos
-            resumeAt = pos
-        }
         await loadEpisodeContext(initialId: id)
         while !Task.isCancelled {
             try? await Task.sleep(nanoseconds: 10_000_000_000)
@@ -1208,6 +1220,8 @@ struct PlayerView: View {
             fresh.startAt = pos
             vlc = fresh
             resumeAt = pos
+            resumeLoadedFor = ep.id
+            preparedPlaybackFor = ep.id
             currentId = ep.id
             playbackURL = newURL   // 连同 .id(currentId) 一起换新控制器与画布，避免复用旧播放器残留 error/画布状态
         }
