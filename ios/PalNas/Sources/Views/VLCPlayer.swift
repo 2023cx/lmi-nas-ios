@@ -74,26 +74,32 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPicture
     /// VLC 的 drawable 是弱引用；切集时每次新建 controller 与画布，
     /// 这里仍保留当前画布并在每次 open 时重新绑定，覆盖首次进入画布晚于 onAppear 的情况。
     private weak var drawableView: UIView?
-    /// SwiftUI 最初挂上来的画布，倍速换管线时会把它的画面冻住作为遮挡层。
+    /// SwiftUI 最初挂上来的画布，倍速换管线期间继续播旧画面作为遮挡层。
     private weak var originalView: UIView?
     /// 倍速切换过程中新建的画布（离屏/下层预热后替换显示）。
     private var tempViews: [UIView] = []
     private var frozenPlayer: VLCMediaPlayer?
     private var stagedCandidate: StagedCandidate?
     private var stagedRetryCount = 0
+    /// 倍速切换预热耗时（秒）：新管线起播到接管画面的实测用时，
+    /// 用于预测下一次切换时旧管线会走到哪里，让新管线直接奔预测落点去。
+    private var stagedWarmupEstimate: Double = 1.0
+    private var stagedStartedAt: Date?
 
     private final class StagedCandidate {
         let player: VLCMediaPlayer
         let view: UIView
         var target: Double
         var rate: Float
+        let oldRate: Float
         var seekLanded = false
         var landedTime: Double = 0
-        init(player: VLCMediaPlayer, view: UIView, target: Double, rate: Float) {
+        init(player: VLCMediaPlayer, view: UIView, target: Double, rate: Float, oldRate: Float) {
             self.player = player
             self.view = view
             self.target = target
             self.rate = rate
+            self.oldRate = oldRate
         }
     }
 
@@ -161,11 +167,14 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPicture
         }
         wantPlay = true
         if !preserveProgress { total = 0 }
-        current = seekTime > 1 ? seekTime : 0
-        if preserveProgress, total > 0 {
-            position = min(1, max(0, seekTime / total))
-        } else if !preserveProgress {
-            position = 0
+        // 预热管线是奔预测落点去的，不代表当前进度；预热期间进度显示继续跟旧管线走，别闪跳
+        if !staged {
+            current = seekTime > 1 ? seekTime : 0
+            if preserveProgress, total > 0 {
+                position = min(1, max(0, seekTime / total))
+            } else if !preserveProgress {
+                position = 0
+            }
         }
         if !staged {
             subtitleTracks = []
@@ -182,11 +191,12 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPicture
             return
         }
         // 走 NAS/百度网盘转发会有轻微抖动：正常播放缓存给足一点；
-        // 倍速切换是下层预热画布，缓存压短到 1.2 秒，尽快拿到首帧。
+        // 倍速切换是下层预热画布，缓存压短到 0.6 秒，尽快拿到首帧
+        //（seek 点基本都在本机代理的缓存命中里，压低不增加 NAS/网盘压力）。
         // 主时钟用 audio：VLC 4 里正常倍速播放稳定、音频连续；
         // 动态改倍速会触发 VLC 4 音频主时钟漂移/输入时钟断音，所以倍速切换改为重建一条全新管线并带着目标倍速启动。
         if !url.isFileURL {
-            media.addOption(staged ? ":network-caching=1200" : ":network-caching=3000")
+            media.addOption(staged ? ":network-caching=600" : ":network-caching=3000")
             media.addOption(":http-reconnect=true")
             media.addOption(":clock-master=audio")
         }
@@ -252,24 +262,30 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPicture
     }
 
     /// 倍速不热切换 VLC 的播放速率（VLC 4 在动态改倍速时会音画漂移或断音），
-    /// 改为：旧画面暂停定住当遮挡层，新管线在下面一层画布里预热并跳到当前进度，
-    /// 等新管线真正开始出画面后再换到上层、停掉旧管线，避免黑屏和转圈。
+    /// 改为：旧管线照常播放，新管线在下面一层画布里静音预热，
+    /// 预热目标不是切换瞬间的进度，而是「预计接管时旧管线会走到的前方位置」
+    /// （按下时刻进度 + 实测预热耗时 × 旧倍速），新管线一就绪立刻无缝接管：
+    /// 全程画面不停、声音不断，不再冻帧 1~2 秒。
     private func rebuildPipelineForRate() {
         let effective = boosted ? boostRate : rate
         guard let url = currentURL, wantPlay else {
             player.rate = effective
             return
         }
-        var pos = max(current, lastTime, 0)
-        if pendingSeekTarget != nil { pos = max(pos, startAt) }
-        if total > 0 { pos = min(pos, max(0, total - 0.5)) }
-        pos = max(0, pos)
+        // 旧倍速取当前真正在播的那条管线的速率（快速连点时长按标记已翻转，不能按 boosted 推）
+        let oldEffective = frozenPlayer?.rate ?? player.rate
+        var anchor = max(current, lastTime, 0)
+        if pendingSeekTarget != nil { anchor = max(anchor, startAt) }
+        if total > 0 { anchor = min(anchor, max(0, total - 0.5)) }
+        anchor = max(0, anchor)
+        var predicted = anchor + stagedWarmupEstimate * Double(oldEffective)
+        if total > 0 { predicted = min(predicted, max(0, total - 0.5)) }
         stagedRetryCount = 0
         if let display = drawableView, display.superview != nil {
             cancelStagedCandidate()
-            startStagedCandidate(url: url, at: pos, rate: effective, displayView: display)
+            startStagedCandidate(url: url, at: predicted, rate: effective, oldRate: oldEffective, displayView: display)
         } else {
-            directRebuild(url: url, at: pos)
+            directRebuild(url: url, at: anchor)
         }
     }
 
@@ -284,13 +300,14 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPicture
         old.delegate = nil
         old.stop()
         let fresh = VLCMediaPlayer()
+        fresh.audio?.volume = Int32((volume * 200).rounded())
         player = fresh
         if let v = drawableView { fresh.drawable = v }
         fresh.delegate = self
         start(url, at: pos, preserveProgress: true)
     }
 
-    private func startStagedCandidate(url: URL, at pos: Double, rate effective: Float, displayView: UIView) {
+    private func startStagedCandidate(url: URL, at pos: Double, rate effective: Float, oldRate: Float, displayView: UIView) {
         guard let host = displayView.superview else {
             directRebuild(url: url, at: pos)
             return
@@ -298,7 +315,7 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPicture
         if frozenPlayer == nil {
             let old = player
             old.delegate = nil
-            old.pause()
+            // 旧管线不暂停：预热期间画面和声音照常播，新管线就绪瞬间才无缝接管
             frozenPlayer = old
         }
         let newView = UIView(frame: displayView.frame)
@@ -311,9 +328,14 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPicture
         let fresh = VLCMediaPlayer()
         player = fresh
         fresh.delegate = self
-        let cand = StagedCandidate(player: fresh, view: newView, target: pos, rate: effective)
+        // 候选管线静音预热（音量清零），接管画面那一刻再套回用户音量出声
+        fresh.audio?.volume = 0
+        let cand = StagedCandidate(player: fresh, view: newView, target: pos, rate: effective, oldRate: oldRate)
         stagedCandidate = cand
+        stagedStartedAt = Date()
         start(url, at: pos, preserveProgress: true, staged: true, drawableOverride: newView)
+        // 预热期间用快节奏轮询，就绪判定最多差 0.15 秒
+        startTicker(fast: true)
         _ = host
     }
 
@@ -330,23 +352,37 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPicture
 
     private func retryStagedCandidate() {
         guard let cand = stagedCandidate, let url = currentURL, let display = drawableView else { return }
-        let target = max(cand.target, current)
-        let effective = cand.rate
+        let live = frozenPlayer.map { Double($0.time.intValue) / 1000.0 } ?? max(current, lastTime, 0)
         if stagedRetryCount >= 2 {
+            // 连续重试失败：停掉旧管线走整管线重建，从旧管线当前实际进度接着播
             cancelStagedCandidate()
             frozenPlayer?.delegate = nil
             frozenPlayer?.stop()
             frozenPlayer = nil
-            directRebuild(url: url, at: target)
+            var resume = max(0, live)
+            if total > 0 { resume = min(resume, max(0, total - 0.5)) }
+            directRebuild(url: url, at: resume)
             return
         }
+        let target = max(cand.target, live + stagedWarmupEstimate * Double(cand.oldRate))
+        let effective = cand.rate
         stagedRetryCount += 1
         cancelStagedCandidate()
-        startStagedCandidate(url: url, at: target, rate: effective, displayView: display)
+        startStagedCandidate(url: url, at: target, rate: effective, oldRate: cand.oldRate, displayView: display)
     }
 
     private func finishStagedSwitch(at time: Double) {
         guard let cand = stagedCandidate else { return }
+        // 先给新管线套回用户音量出声，再停旧管线：音频近乎无缝衔接
+        cand.player.audio?.volume = Int32((volume * 200).rounded())
+        // 用这次实测的预热耗时校准下一次的预测落点
+        if let started = stagedStartedAt {
+            let elapsed = Date().timeIntervalSince(started)
+            if elapsed > 0.2, elapsed < 6 {
+                stagedWarmupEstimate = min(2.5, max(0.3, stagedWarmupEstimate * 0.5 + elapsed * 0.5))
+            }
+        }
+        stagedStartedAt = nil
         cand.view.superview?.bringSubviewToFront(cand.view)
         drawableView?.isHidden = true
         frozenPlayer?.delegate = nil
@@ -365,6 +401,7 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPicture
         failed = nil
         refreshTextTracks()
         pipController?.invalidatePlaybackState()
+        startTicker()
     }
 
     private func cleanupStaging(restoreOriginal: Bool) {
@@ -444,7 +481,10 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPicture
     func setVolume(_ v: Double) {
         let c = min(1, max(0, v))
         volume = c
-        player.audio?.volume = Int32((c * 200).rounded())
+        // 预热期间当前 player 是静音的候选管线，只记状态，接管画面时再统一套用
+        if stagedCandidate == nil {
+            player.audio?.volume = Int32((c * 200).rounded())
+        }
     }
 
     func stop() {
@@ -488,9 +528,9 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPicture
 
     // MARK: - 进度 + 缓冲判定
 
-    private func startTicker() {
+    private func startTicker(fast: Bool = false) {
         stopTicker()
-        let t = Timer(timeInterval: 0.4, repeats: true) { [weak self] _ in
+        let t = Timer(timeInterval: fast ? 0.15 : 0.4, repeats: true) { [weak self] _ in
             self?.tick()
         }
         RunLoop.main.add(t, forMode: .common)
@@ -600,13 +640,21 @@ final class VLCPlayerController: NSObject, ObservableObject, VLCPictureInPicture
         }
 
         if let cand = stagedCandidate {
-            // 候选管线预热期间：界面继续显示旧画面与旧进度，不闪圈、不把时间改成新管线的起步时间。
+            // 候选管线预热期间：旧管线还在正常播，界面进度跟旧管线的实际时间走，
+            // 不闪圈、不把时间改成新管线的起步时间。
             applyTime = false
-            current = max(0, min(cand.target, total > 0 ? total : cand.target))
-            if total > 0 { position = min(1, max(0, cand.target / total)) }
+            if let frozen = frozenPlayer {
+                let fc = Double(frozen.time.intValue) / 1000.0
+                if fc > 0 {
+                    current = fc
+                    if total > 0 { position = min(1, max(0, fc / total)) }
+                } else if total > 0 {
+                    position = min(1, max(0, cand.target / total))
+                }
+            }
             if pendingSeekTarget == nil {
                 if !cand.seekLanded {
-                    if abs(c - cand.target) <= 4.0 || c >= cand.target - 4.0 {
+                    if c >= cand.target - 1.5 {
                         cand.seekLanded = true
                         cand.landedTime = c
                     }
