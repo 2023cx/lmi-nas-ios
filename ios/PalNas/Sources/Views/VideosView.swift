@@ -1111,6 +1111,9 @@ struct PlayerView: View {
             }
         }
         .statusBarHidden(true)
+        // 只有在播放器里才允许横屏：进来放开旋转，退出收回竖屏锁定并弹回竖屏
+        .onAppear { OrientationGate.shared.allow() }
+        .onDisappear { OrientationGate.shared.restrict() }
         .task { await playLoop() }
         .task(id: currentId) { await preparePlaybackURL() }
         .onChange(of: session.stage) { st in

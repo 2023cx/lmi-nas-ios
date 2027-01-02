@@ -3,6 +3,7 @@ import BackgroundTasks
 
 @main
 struct PalNasApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var app = AppState()
     @StateObject private var aiChat = AIChatEngine()
 
@@ -44,6 +45,37 @@ final class AppState: ObservableObject {
     func forget() {
         server = nil
         Store.server = nil
+    }
+}
+
+/// 方向门闩：App 默认锁竖屏，只有视频播放界面打开时放开横竖旋转。
+/// 回调都在主线程（AppDelegate 的方向询问、SwiftUI 的 onAppear/onDisappear），无需加锁。
+final class OrientationGate {
+    static let shared = OrientationGate()
+    /// 视频播放中：允许横竖屏；其余一律竖屏
+    private(set) var videoActive = false
+
+    /// 进入视频播放页：放开横竖屏，跟传感器走（不主动旋转）
+    func allow() {
+        videoActive = true
+    }
+
+    /// 离开视频播放页：收回竖屏锁定；如果正横着屏，立刻把界面弹回竖屏
+    func restrict() {
+        videoActive = false
+        for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+        where scene.activationState == .foregroundActive {
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait))
+        }
+    }
+}
+
+/// 方向总闸：AppDelegate 按开关回答系统「这个 App 允许哪些方向」。
+/// Info.plist 里的横屏声明保留（播放器要靠它旋转），真正听谁的由这里说了算。
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication,
+                     supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        OrientationGate.shared.videoActive ? .allButUpsideDown : .portrait
     }
 }
 

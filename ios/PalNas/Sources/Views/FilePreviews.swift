@@ -741,6 +741,9 @@ struct FileVideoPlayerScreen: View {
             controller: vlc
         )
         .statusBarHidden(true)
+        // 视频预览页允许横屏；退出时收回竖屏锁定并弹回竖屏
+        .onAppear { OrientationGate.shared.allow() }
+        .onDisappear { OrientationGate.shared.restrict() }
     }
 }
 
